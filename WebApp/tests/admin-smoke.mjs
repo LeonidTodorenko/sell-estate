@@ -27,10 +27,17 @@ await context.route(`${apiOrigin}/api/**`, async route => {
   if (mode === 'empty') {
     if (path === '/admin/stats') return send({investors:0,totalInvestments:0,totalProperties:0,totalRentalIncome:0,pendingWithdrawals:0,pendingKyc:0});
     if (path === '/admin/stats/logs') return send({total:0,page:1,pageSize:20,items:[]});
+    if (path === '/admin/finance/forecast') return send({superUserBalance:0,periods:[]});
+    if (path.startsWith('/admin/finance/period/')) return send({period:'2026-12-01T00:00:00Z',requiredOutflow:0,availableOnDate:0,shortfall:0,items:[]});
     return send([]);
   }
   if (path.startsWith('/kyc/user/')) return send([]);
   if (path === '/admin/stats') return send({investors:12,totalInvestments:125000,totalProperties:4,totalRentalIncome:8200,pendingWithdrawals:2,pendingKyc:3});
+  if (path === '/admin/finance/forecast') return send({superUserBalance:12000,periods:[
+    {period:'2026-12-01T00:00:00Z',requiredOutflow:4000,availableOnDate:5000,shortfall:0,items:[{date:'2026-12-05T00:00:00Z',propertyId:'property-1',propertyTitle:'Harbor House',kind:'Outflow:PaymentPlan',label:'Foundation',amount:-4000}]},
+    {period:'2027-01-01T00:00:00Z',requiredOutflow:9000,availableOnDate:6000,shortfall:3000,items:[{date:'2027-01-10T00:00:00Z',propertyId:'property-1',propertyTitle:'Harbor House',kind:'Outflow:PaymentPlan',label:'Structure',amount:-9000}]}
+  ]});
+  if (path === '/admin/finance/period/2026-12') return send({period:'2026-12-01T00:00:00Z',requiredOutflow:4000,availableOnDate:5000,shortfall:0,items:[{date:'2026-12-05T00:00:00Z',propertyId:'property-1',propertyTitle:'Harbor House',kind:'Outflow:PaymentPlan',label:'Foundation',amount:-4000}]});
   if (path === '/admin/users' && url.searchParams.get('query')) {
     assert.equal(url.searchParams.get('query'),'Jane + Ops');
     return send([{id:'user-1',fullName:'Jane Operator',email:'jane@example.com',userRole:0,userRoleText:'Investor',permissions:0,permissionsText:[],isBlocked:false,isEmailConfirmed:true,createdAt:'2026-09-01'}]);
@@ -59,14 +66,14 @@ try {
   await waitLoaded();
   assert.equal(calls.filter(call => call.path.startsWith('/admin/stats/logs?')).length,1);
 
-  for (const blocked of [auth('investor'), auth('admin',true,'demo-1')]) {
+  for (const blocked of [auth('investor'), auth('moderator'), auth('admin',true,'demo-1')]) {
     const before = calls.length; await setSession(blocked); await page.goto(base+'/admin');
     await page.getByText(blocked.isDemo ? 'Demo accounts cannot access administration.' : 'This account is not marked as an administrator. Server authorization remains authoritative.',{exact:true}).waitFor();
     assert.equal(calls.length,before,'frontend guard avoids irrelevant admin request');
   }
 
   await setSession(auth());
-  const routes = ['/admin','/admin/users','/admin/users/user-1','/admin/investments','/admin/demo-accounts','/admin/logs'];
+  const routes = ['/admin','/admin/users','/admin/users/user-1','/admin/investments','/admin/demo-accounts','/admin/logs','/admin/finance','/admin/finance/2026-12'];
   for (const width of [320,390,760,1024,1440]) {
     await page.setViewportSize({width,height:900});
     for (const route of routes) {
@@ -81,11 +88,22 @@ try {
   await page.getByLabel('Action').fill(' Balance + '); await page.getByRole('button',{name:'Apply filters'}).click(); await page.getByText('Balance Updated',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Next'}).click(); await page.getByText('Page 2 of 2',{exact:false}).waitFor();
 
+  await page.goto(base+'/admin/finance'); await waitLoaded();
+  await page.getByRole('heading',{name:'Finance forecast'}).waitFor();
+  await page.getByText('SuperUser balance',{exact:true}).waitFor();
+  await page.getByText('Details · 1',{exact:true}).first().click();
+  await page.getByText('Harbor House',{exact:true}).first().waitFor();
+  await page.getByText(/Shortfall.*3,000/).waitFor();
+  await page.getByRole('link',{name:'Open month →'}).first().click();
+  await page.waitForURL('**/admin/finance/2026-12'); await waitLoaded();
+  assert.ok(calls.some(call=>call.path==='/admin/finance/forecast'&&call.method==='GET'));
+  assert.ok(calls.some(call=>call.path==='/admin/finance/period/2026-12'&&call.method==='GET'));
+
   mode='error'; await page.goto(base+'/admin/investments'); await page.getByText('Admin fixture unavailable',{exact:true}).waitFor();
   mode='normal'; await page.getByRole('button',{name:'Try again'}).click(); await page.getByText('investment-1',{exact:true}).waitFor();
-  mode='empty'; for (const route of ['/admin/users','/admin/investments','/admin/demo-accounts','/admin/logs']) { await page.goto(base+route); await waitLoaded(); assert.ok(await page.locator('main .state h3').count()>0); }
+  mode='empty'; for (const route of ['/admin/users','/admin/investments','/admin/demo-accounts','/admin/logs','/admin/finance','/admin/finance/2026-12']) { await page.goto(base+route); await waitLoaded(); assert.ok(await page.locator('main .state h3').count()>0); }
   mode='forbidden'; await page.goto(base+'/admin'); await page.getByText('Access is unavailable for this account. Check your account status or sign in again.',{exact:true}).waitFor();
   assert.ok(calls.every(call => call.method === 'GET'));
   assert.deepEqual(errors,[]);
-  console.log('PASS admin role/demo UX guard, authoritative 403, six read-only views, filters, pagination, errors/empty states, five widths, no writes or real API calls');
+  console.log('PASS admin role/demo UX guard (moderator and investor denied), authoritative 403, finance forecast/month views, filters, pagination, errors/empty states, five widths, no writes or real API calls');
 } finally { await browser.close(); }
