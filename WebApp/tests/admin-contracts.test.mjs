@@ -10,6 +10,7 @@ const session = (role = 'admin', isDemo = false) => ({
 test('admin UX gate requires a production admin session', () => {
   assert.equal(isAdminSession(session()), true);
   assert.equal(isAdminSession(session('ADMIN')), true);
+  assert.equal(isAdminSession(session('moderator')), false);
   assert.equal(isAdminSession(session('investor')), false);
   assert.equal(isAdminSession(session('admin', true)), false);
   assert.equal(isAdminSession(null), false);
