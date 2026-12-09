@@ -327,6 +327,10 @@ public class Financial262CTests
             var address = db.Users.Find(h.Actor)!.Email;
             Assert.Equal(2, db.ActionLogs.Count(x => x.Action == "EmailError" && x.Details.Contains(address)));
             Assert.Equal(2, db.ActionLogs.Count(x => x.Action == "EmailError" && x.Details.Contains(auditRecipient)));
+            Assert.Single(db.ActionLogs.Where(x => x.UserId == h.Actor
+                && x.Action == "MonthlyReportEmailFailed" && x.Details == period.ToString("yyyy-MM")));
+            Assert.Empty(db.ActionLogs.Where(x => x.UserId == h.Actor
+                && (x.Action == "MonthlyReportEmailPending" || x.Action == "MonthlyReportEmailSubmitted")));
         });
     }
 
@@ -350,6 +354,40 @@ public class Financial262CTests
         Assert.Equal(0, await Submit());
         h.WithDb(db => Assert.Single(db.ActionLogs.Where(x => x.UserId == h.Actor
             && x.Action == "MonthlyReportEmailSubmitted" && x.Details == "2026-11")));
+    }
+
+    [Local262BFact]
+    public async Task Monthly_email_status_write_failure_keeps_pending_claim_and_does_not_resend()
+    {
+        var fault = new EmailStatusUpdateFault();
+        using var h = Host(fault);
+        var period = new DateTime(2026, 11, 1, 0, 0, 0, DateTimeKind.Utc);
+        async Task<(int Submissions, bool TrackedStatus)> Submit()
+        {
+            using var scope = h.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<RealEstateInvestment.Data.AppDbContext>();
+            var email = new SuccessfulEmailService(db);
+            await new MonthlyReportService(db, email, NullLogger<MonthlyReportService>.Instance)
+                .GenerateAndSendMonthlyReportAsync(h.Actor, period);
+            var trackedStatus = db.ChangeTracker.Entries<ActionLog>().Any(x =>
+                x.Entity.UserId == h.Actor && x.Entity.Details == "2026-11" &&
+                x.Entity.Action.StartsWith("MonthlyReportEmail", StringComparison.Ordinal));
+            return (email.SubmissionCount, trackedStatus);
+        }
+
+        var first = await Submit();
+        var second = await Submit();
+        Assert.Equal(1, first.Submissions);
+        Assert.False(first.TrackedStatus);
+        Assert.Equal(0, second.Submissions);
+        Assert.False(second.TrackedStatus);
+        Assert.Equal(1, fault.Calls);
+        h.WithDb(db => {
+            Assert.Single(db.ActionLogs.Where(x => x.UserId == h.Actor
+                && x.Action == "MonthlyReportEmailPending" && x.Details == "2026-11"));
+            Assert.Empty(db.ActionLogs.Where(x => x.UserId == h.Actor
+                && x.Action == "MonthlyReportEmailSubmitted" && x.Details == "2026-11"));
+        });
     }
 
     [Local262BFact]
@@ -395,6 +433,20 @@ public class Financial262CTests
         public override ValueTask<InterceptionResult> TransactionCommittingAsync(DbTransaction transaction, TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default) {
             Assert.Equal(System.Data.IsolationLevel.Serializable, transaction.IsolationLevel);
             if (Enabled) { Calls++; throw new Npgsql.PostgresException("Injected before commit", "ERROR", "ERROR", "40001"); }
+            return ValueTask.FromResult(result);
+        }
+    }
+    private sealed class EmailStatusUpdateFault : DbCommandInterceptor
+    {
+        public int Calls;
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command,
+            CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains("UPDATE \"ActionLogs\"", StringComparison.Ordinal))
+            {
+                Calls++;
+                throw new Npgsql.PostgresException("Injected email status update failure", "ERROR", "ERROR", "40001");
+            }
             return ValueTask.FromResult(result);
         }
     }

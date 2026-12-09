@@ -28,7 +28,7 @@ namespace RealEstateInvestment.Services
                 {
                     var now = DateTime.UtcNow.Date;
 
-                    // Запускать один раз в сутки, и только если сегодня 1-е число
+                    // Запускать 1-го числа; повторять необработанные отчёты в течение этого дня.
                     if (now.Day == 1 && lastRunDate != now)
                     {
                         _logger.LogInformation("MonthlyReportsHostedService: starting monthly reports for {Date}", now);
@@ -45,21 +45,31 @@ namespace RealEstateInvestment.Services
                             .Where(u => !u.IsBlocked && u.Role == "investor")
                             .ToListAsync(stoppingToken);
 
+                        var allReportsHandled = true;
                         foreach (var u in users)
                         {
                             try
                             {
                                 await new InvestorMonthlySnapshotService(db).CaptureAsync(u.Id, stoppingToken);
-                                if (u.IsEmailConfirmed) await svc.GenerateAndSendMonthlyReportAsync(u.Id, periodStart);
+                                if (u.IsEmailConfirmed && !await svc.GenerateAndSendMonthlyReportAsync(u.Id, periodStart))
+                                    allReportsHandled = false;
                             }
                             catch (Exception exUser)
                             {
+                                allReportsHandled = false;
                                 _logger.LogError(exUser, "Monthly report failed for user {UserId}", u.Id);
                             }
                         }
 
-                        lastRunDate = now;
-                        _logger.LogInformation("MonthlyReportsHostedService: finished monthly reports for {Date}", now);
+                        if (allReportsHandled)
+                        {
+                            lastRunDate = now;
+                            _logger.LogInformation("MonthlyReportsHostedService: finished monthly reports for {Date}", now);
+                        }
+                        else
+                        {
+                            _logger.LogWarning("MonthlyReportsHostedService: some reports need retry for {Date}", now);
+                        }
                     }
                 }
                 catch (Exception ex)

@@ -13,7 +13,7 @@ namespace RealEstateInvestment.Services
 {
     public interface IMonthlyReportService
     {
-        Task GenerateAndSendMonthlyReportAsync(Guid userId, DateTime periodStart);
+        Task<bool> GenerateAndSendMonthlyReportAsync(Guid userId, DateTime periodStart);
     }
 
     public class MonthlyReportService : IMonthlyReportService
@@ -34,8 +34,15 @@ namespace RealEstateInvestment.Services
             QuestPDF.Settings.License = LicenseType.Community;
         }
 
-        public async Task GenerateAndSendMonthlyReportAsync(Guid userId, DateTime periodStart)
+        private const string EmailPending = "MonthlyReportEmailPending";
+        private const string EmailSubmitted = "MonthlyReportEmailSubmitted";
+        private const string EmailFailed = "MonthlyReportEmailFailed";
+
+        private readonly record struct EmailSubmissionClaim(Guid Id, bool ShouldSend);
+
+        public async Task<bool> GenerateAndSendMonthlyReportAsync(Guid userId, DateTime periodStart)
         {
+            Guid? pendingSubmissionId = null;
             try
             {
                 var periodEnd = periodStart.AddMonths(1).AddTicks(-1);
@@ -44,7 +51,7 @@ namespace RealEstateInvestment.Services
                 if (user == null || string.IsNullOrWhiteSpace(user.Email))
                 {
                     _logger.LogWarning("Monthly report: user {UserId} not found or no email.", userId);
-                    return;
+                    return true;
                 }
 
                 // === 1) Все транзакции до конца периода ===
@@ -167,7 +174,8 @@ namespace RealEstateInvestment.Services
                   + monthTx.Where(t => t.Type == TransactionType.InvestmentRefund || t.Type == TransactionType.WithdrawalRefund || t.Type == TransactionType.ReferralReward || t.Type == TransactionType.ClubFeeIncome).Sum(t => t.Amount)
                   - monthTx.Where(t => t.Type == TransactionType.CancelListingFee || t.Type == TransactionType.ShareMarketFee).Sum(t => t.Amount);
 
-                // === 4) Сформируем текущие холдинги (по объектам) ===
+                // Holdings are read from current positions/prices, not reconstructed for the report period.
+                var holdingsAsOf = DateTime.UtcNow;
                 var rawHoldings = await _db.Investments
                     .Where(i => i.UserId == userId && i.Shares > 0)
                     .Include(i => i.Property)
@@ -231,6 +239,7 @@ namespace RealEstateInvestment.Services
                         user,
                         periodStart,
                         periodEnd,
+                        holdingsAsOf,
                         assetsStart,
                         assetsEnd,
                         equityStart,
@@ -253,11 +262,11 @@ namespace RealEstateInvestment.Services
                 var snapshot = await _db.InvestorMonthlyReports.AsNoTracking()
                     .Where(x => x.UserId == userId).OrderByDescending(x => x.GeneratedAt).FirstOrDefaultAsync();
                 var snapshotNote = snapshot is null ? "" :
-                    $"<p>Snapshot {snapshot.GeneratedAt:yyyy-MM-dd HH:mm} UTC: capital {snapshot.TotalCapital:0.00} USD, wallet {snapshot.WalletBalance:0.00} USD, investments {snapshot.InvestmentValue:0.00} USD.</p><p>" +
+                    $"<p>Saved capital snapshot for {snapshot.ReportMonth:yyyy-MM}: captured {snapshot.GeneratedAt:yyyy-MM-dd HH:mm} UTC; capital {snapshot.TotalCapital:0.00} USD, wallet {snapshot.WalletBalance:0.00} USD, investments {snapshot.InvestmentValue:0.00} USD.</p><p>" +
                     CapitalSnapshotMath.Commentary(await _db.InvestorMonthlyReports.AnyAsync(x => x.UserId == userId && x.GeneratedAt < snapshot.GeneratedAt), false) + "</p>";
                 var title = $"Monthly report {periodStart:yyyy-MM}";
 
-                string Commentary() => $"Recorded net account activity for the month: {totalPnl.ToString("0.00", CultureInfo.InvariantCulture)} USD. " +
+                string Commentary() => $"Recorded net account cash movements (including rent): {totalPnl.ToString("0.00", CultureInfo.InvariantCulture)} USD. " +
                     $"Recorded rental receipts: {totalRentForPeriod.ToString("0.00", CultureInfo.InvariantCulture)} USD.";
                 var commentary = _commentaryCache is null ? Commentary() :
                     _commentaryCache.GetOrCreate(("monthly-report-commentary-v1", userId, periodStart, totalPnl, totalRentForPeriod), entry =>
@@ -266,16 +275,9 @@ namespace RealEstateInvestment.Services
                         return Commentary();
                     });
                 var periodKey = periodStart.ToString("yyyy-MM");
-                await using var sendTransaction = await _db.Database.BeginTransactionAsync();
-                var lockKey = $"monthly-report-email:{userId:D}:{periodKey}";
-                await _db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtext({lockKey}))");
-                if (await _db.ActionLogs.AsNoTracking().AnyAsync(x =>
-                    x.UserId == userId && x.Action == "MonthlyReportEmailSubmitted" && x.Details == periodKey))
-                {
-                    await sendTransaction.CommitAsync();
-                    return;
-                }
-
+                var claim = await ClaimEmailSubmissionAsync(userId, periodKey);
+                if (!claim.ShouldSend) return true;
+                pendingSubmissionId = claim.Id;
                 var submitted = await _email.SendEmailWithAttachmentAsync(
                     user.Email,
                     title,
@@ -284,29 +286,91 @@ namespace RealEstateInvestment.Services
                     $"monthly-report-{periodStart:yyyy-MM}.pdf",
                     pdfBytes
                 );
-                if (submitted)
-                {
-                    _db.ActionLogs.Add(new ActionLog
-                    {
-                        UserId = userId,
-                        Action = "MonthlyReportEmailSubmitted",
-                        Details = periodKey
-                    });
-                }
-                await _db.SaveChangesAsync();
-                await sendTransaction.CommitAsync();
+                await SetEmailSubmissionStatusAsync(claim.Id, submitted ? EmailSubmitted : EmailFailed);
+                return submitted;
             }
             catch (Exception ex)
             {
-                _db.ActionLogs.Add(new ActionLog
+                _logger.LogError(ex, "Monthly report failed for user {UserId}", userId);
+                try
                 {
-                    UserId = new Guid("2273adeb-483c-4104-a3a9-585b3dad9e27"), // todo check
-                    Action = "GenerateAndSendMonthlyReportAsync error",
-                    Details = ex.Message,
-                });
-                await _db.SaveChangesAsync();
-                throw;
+                    _db.ActionLogs.Add(new ActionLog
+                    {
+                        UserId = new Guid("2273adeb-483c-4104-a3a9-585b3dad9e27"), // todo check
+                        Action = "GenerateAndSendMonthlyReportAsync error",
+                        Details = ex.Message,
+                    });
+                    await _db.SaveChangesAsync();
+                }
+                catch (Exception logException)
+                {
+                    _logger.LogError(logException, "Unable to persist monthly report failure for user {UserId}", userId);
+                }
+
+                // A durable Pending claim means SMTP may already have accepted the email.
+                // Suppress automatic retry in that ambiguous window to avoid a duplicate.
+                return pendingSubmissionId.HasValue;
             }
+        }
+
+        private async Task<EmailSubmissionClaim> ClaimEmailSubmissionAsync(Guid userId, string periodKey)
+        {
+            await using var transaction = await _db.Database.BeginTransactionAsync();
+            var lockKey = $"monthly-report-email:{userId:D}:{periodKey}";
+            await _db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtext({lockKey}))");
+
+            var existing = await _db.ActionLogs.AsNoTracking()
+                .Where(x => x.UserId == userId && x.Details == periodKey &&
+                    (x.Action == EmailPending || x.Action == EmailSubmitted || x.Action == EmailFailed))
+                .OrderByDescending(x => x.Timestamp)
+                .ToListAsync();
+
+            var submitted = existing.FirstOrDefault(x => x.Action == EmailSubmitted);
+            if (submitted is not null)
+            {
+                await transaction.CommitAsync();
+                return new EmailSubmissionClaim(submitted.Id, false);
+            }
+
+            var pending = existing.FirstOrDefault(x => x.Action == EmailPending);
+            if (pending is not null)
+            {
+                _logger.LogWarning("Monthly report email outcome is pending review for user {UserId}, period {Period}", userId, periodKey);
+                await transaction.CommitAsync();
+                return new EmailSubmissionClaim(pending.Id, false);
+            }
+
+            var failed = existing.FirstOrDefault(x => x.Action == EmailFailed);
+            var id = failed?.Id ?? Guid.NewGuid();
+            if (failed is null)
+            {
+                var now = DateTime.UtcNow;
+                await _db.Database.ExecuteSqlInterpolatedAsync($@"
+                    INSERT INTO ""ActionLogs"" (""Id"", ""UserId"", ""Action"", ""Details"", ""Timestamp"")
+                    VALUES ({id}, {userId}, {EmailPending}, {periodKey}, {now})");
+            }
+            else
+            {
+                var now = DateTime.UtcNow;
+                await _db.Database.ExecuteSqlInterpolatedAsync($@"
+                    UPDATE ""ActionLogs""
+                    SET ""Action"" = {EmailPending}, ""Timestamp"" = {now}
+                    WHERE ""Id"" = {id} AND ""Action"" = {EmailFailed}");
+            }
+
+            await transaction.CommitAsync();
+            return new EmailSubmissionClaim(id, true);
+        }
+
+        private async Task SetEmailSubmissionStatusAsync(Guid id, string status)
+        {
+            var now = DateTime.UtcNow;
+            var rows = await _db.Database.ExecuteSqlInterpolatedAsync($@"
+                UPDATE ""ActionLogs""
+                SET ""Action"" = {status}, ""Timestamp"" = {now}
+                WHERE ""Id"" = {id} AND ""Action"" = {EmailPending}");
+            if (rows != 1)
+                throw new InvalidOperationException("Monthly report email claim was no longer pending.");
         }
 
         // === PDF генерация через QuestPDF ===
@@ -314,6 +378,7 @@ namespace RealEstateInvestment.Services
                       User user,
                       DateTime from,
                       DateTime to,
+                      DateTime holdingsAsOf,
                       decimal assetsStart,
                       decimal assetsEnd,
                       decimal equityStart,
@@ -377,19 +442,19 @@ namespace RealEstateInvestment.Services
 
                             summary.Item().Text(txt =>
                             {
-                                txt.Span("Total assets at start: ").SemiBold().FontSize(10);
+                                txt.Span("Cumulative net recorded cash movements before period: ").SemiBold().FontSize(10);
                                 txt.Span($"{assetsStart.ToString("F2", culture)} USD").FontSize(10);
                             });
 
                             summary.Item().Text(txt =>
                             {
-                                txt.Span("Total assets at end: ").SemiBold().FontSize(10);
+                                txt.Span("Cumulative net recorded cash movements through period end: ").SemiBold().FontSize(10);
                                 txt.Span($"{assetsEnd.ToString("F2", culture)} USD").FontSize(10);
                             });
 
                             summary.Item().Text(txt =>
                             {
-                                txt.Span("Change (P&L): ").SemiBold().FontSize(10)
+                                txt.Span("Net recorded cash movements this period (including rent): ").SemiBold().FontSize(10)
                                    .FontColor(totalPnl >= 0 ? Colors.Green.Darken2 : Colors.Red.Darken2);
                                 txt.Span($"{totalPnl.ToString("F2", culture)} USD").FontSize(10)
                                    .FontColor(totalPnl >= 0 ? Colors.Green.Darken2 : Colors.Red.Darken2);
@@ -397,7 +462,7 @@ namespace RealEstateInvestment.Services
 
                             summary.Item().Text(txt =>
                             {
-                                txt.Span("Equity change (without rent): ").SemiBold().FontSize(10)
+                                txt.Span("Net recorded cash movements this period (excluding rent): ").SemiBold().FontSize(10)
                                    .FontColor(equityPnl >= 0 ? Colors.Green.Darken2 : Colors.Red.Darken2);
                                 txt.Span($"{equityPnl.ToString("F2", culture)} USD").FontSize(10)
                                    .FontColor(equityPnl >= 0 ? Colors.Green.Darken2 : Colors.Red.Darken2);
@@ -408,6 +473,9 @@ namespace RealEstateInvestment.Services
                                 txt.Span("Rent income this month: ").SemiBold().FontSize(10);
                                 txt.Span($"{rentForPeriod.ToString("F2", culture)} USD").FontSize(10);
                             });
+
+                            summary.Item().Text("Transaction movement totals are not portfolio valuations or investment profit.")
+                                .FontSize(9).Italic().FontColor(Colors.Grey.Darken2);
 
 
                             // операции
@@ -468,7 +536,10 @@ namespace RealEstateInvestment.Services
                         // Holdings (портфель без картинок)
                         col.Item().PaddingBottom(10).Column(hold =>
                         {
-                            hold.Item().Text("Holdings").FontSize(14).SemiBold().Underline();
+                            hold.Item().Text($"Current holdings as of {holdingsAsOf:yyyy-MM-dd HH:mm} UTC")
+                                .FontSize(14).SemiBold().Underline();
+                            hold.Item().Text("Current saved property prices are used; these are not historical period-end positions.")
+                                .FontSize(9).Italic().FontColor(Colors.Grey.Darken2);
 
                             if (holdings.Count == 0)
                             {
@@ -484,9 +555,9 @@ namespace RealEstateInvestment.Services
                                     cols.RelativeColumn(3);    // Property
                                     cols.ConstantColumn(60);   // Shares
                                     cols.ConstantColumn(70);   // Cost/Share
-                                    cols.ConstantColumn(70);   // Price/Share
+                                    cols.ConstantColumn(70);   // Current price/share
                                     cols.ConstantColumn(80);   // Value
-                                    cols.ConstantColumn(70);   // P&L
+                                    cols.ConstantColumn(70);   // Value change vs. cost
                                 });
 
                                 table.Header(header =>
@@ -494,9 +565,9 @@ namespace RealEstateInvestment.Services
                                     header.Cell().Element(HCell).Text("Property");
                                     header.Cell().Element(HCell).AlignRight().Text("Shares");
                                     header.Cell().Element(HCell).AlignRight().Text("Cost/Share");
-                                    header.Cell().Element(HCell).AlignRight().Text("Price/Share");
+                                    header.Cell().Element(HCell).AlignRight().Text("Current price/share");
                                     header.Cell().Element(HCell).AlignRight().Text("Value");
-                                    header.Cell().Element(HCell).AlignRight().Text("P&L");
+                                    header.Cell().Element(HCell).AlignRight().Text("Value change vs. cost");
 
                                     static IContainer HCell(IContainer c) =>
                                         c.DefaultTextStyle(t => t.SemiBold())
