@@ -5,7 +5,9 @@ using System.Text.RegularExpressions;
 
 namespace RealEstateInvestment.Services.Assistant;
 
-public sealed record AssistantGeneration(AssistantAnswer? Answer, string Reason, int? RetryAfterSeconds = null, int? ProviderStatus = null);
+public sealed record AssistantGeneration(AssistantAnswer? Answer, string Reason, int? RetryAfterSeconds = null,
+    int? ProviderStatus = null, string? Provider = null, string? Model = null,
+    int? InputTokens = null, int? OutputTokens = null);
 
 public interface IAssistantConversationProvider
 {
@@ -136,10 +138,17 @@ public sealed class GeminiFaqAdapter(HttpClient http, string? apiKey, TimeProvid
                 .Any(number => !Regex.Matches(citedText, @"\d+(?:[.,]\d+)?%?|[$€£]")
                     .Any(verified => verified.Value == number.Value)))
                 return new(null, "provider_invalid_answer", ProviderStatus: 200);
+            int? inputTokens = null, outputTokens = null;
+            if (json.RootElement.TryGetProperty("usageMetadata", out var usage))
+            {
+                if (usage.TryGetProperty("promptTokenCount", out var promptCount) && promptCount.TryGetInt32(out var promptValue) && promptValue >= 0) inputTokens = promptValue;
+                if (usage.TryGetProperty("candidatesTokenCount", out var outputCount) && outputCount.TryGetInt32(out var outputValue) && outputValue >= 0) outputTokens = outputValue;
+            }
             return new(new AssistantAnswer("answered", AssistantKnowledge.Version,
                 references.Length == 1 ? sources[references[0] - 1].Topic : null, claims, [])
                 { SourceSections = references.SelectMany(id => sources[id - 1].SourceSections).Distinct().ToArray() },
-                "generated", ProviderStatus: 200);
+                "generated", ProviderStatus: 200, Provider: "gemini", Model: "gemini-3.5-flash-lite",
+                InputTokens: inputTokens, OutputTokens: outputTokens);
 
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)

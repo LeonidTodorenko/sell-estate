@@ -298,9 +298,10 @@ public sealed class AssistantController(AppDbContext db, AssistantKnowledge know
         var started = Stopwatch.GetTimestamp();
         var result = await provider.GenerateAsync(input, russian, conversation.Turns.ToArray(), sources, ct);
         logger.LogInformation(
-            "Assistant {TraceId} {Reason} provider_status={ProviderStatus} duration_ms={DurationMs} source_count={SourceCount} retry_after_s={RetryAfterSeconds}",
-            HttpContext.TraceIdentifier, result.Reason, result.ProviderStatus,
-            (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds, sources.Length, result.RetryAfterSeconds);
+            "Assistant {TraceId} {Reason} provider={Provider} model={Model} provider_status={ProviderStatus} duration_ms={DurationMs} source_count={SourceCount} retry_after_s={RetryAfterSeconds} input_tokens={InputTokens} output_tokens={OutputTokens}",
+            HttpContext.TraceIdentifier, result.Reason, result.Provider, result.Model, result.ProviderStatus,
+            (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds, sources.Length, result.RetryAfterSeconds,
+            result.InputTokens, result.OutputTokens);
 
         if (result.Answer is not { } generated)
         {

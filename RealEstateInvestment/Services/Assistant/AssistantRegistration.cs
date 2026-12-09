@@ -73,6 +73,8 @@ public static class AssistantRegistration
             return new GeminiFaqAdapter(http, key, TimeProvider.System, geminiTimeout);
         });
         services.AddSingleton<IAssistantConversationProvider>(sp => sp.GetRequiredService<GeminiFaqAdapter>());
+        services.AddSingleton<IAssistantConversationProvider>(sp => AssistantOrchestrator.FromConfiguration(
+            sp, sp.GetRequiredService<IConfiguration>(), sp.GetRequiredService<ILogger<AssistantOrchestrator>>()));
         return services;
     }
 }
