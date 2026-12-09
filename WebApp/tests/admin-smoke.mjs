@@ -4,13 +4,15 @@ const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODUL
 const base = process.env.SMOKE_BASE_URL || 'http://127.0.0.1:4175';
 const apiOrigin = 'https://sell-estate.onrender.com';
 const key = 'ownersclub.web.session.v1';
+const locale = process.env.SMOKE_LOCALE || 'en-US';
+const russian = locale.toLowerCase().startsWith('ru');
 const auth = (role = 'admin', demo = false, id = 'admin-1') => ({
   accessToken: `header.${Buffer.from(JSON.stringify({ sub:id, role, isDemo:String(demo), exp:9999999999 })).toString('base64url')}.test`,
   refreshToken: demo ? null : 'refresh', isDemo:demo, demoCode:demo?'DEMO-1':null,
   user:{ id, role, email:`${role}@example.com`, fullName:role === 'admin' ? 'Admin User' : 'Investor User', isDemo:demo },
 });
 const browser = await chromium.launch({ channel:'msedge', headless:true });
-const context = await browser.newContext();
+const context = await browser.newContext({ locale });
 const page = await context.newPage();
 page.setDefaultTimeout(10000);
 const calls = [], errors = [];
@@ -31,13 +33,19 @@ await context.route(`${apiOrigin}/api/**`, async route => {
     if (path.startsWith('/admin/finance/period/')) return send({period:'2026-12-01T00:00:00Z',requiredOutflow:0,availableOnDate:0,shortfall:0,items:[]});
     return send([]);
   }
+  if (mode === 'invalid') {
+    if (path === '/admin/finance/forecast') return send({superUserBalance:null,periods:[
+      {period:'2026-12-01T00:00:00Z',requiredOutflow:null,availableOnDate:5000,shortfall:0,items:[{date:'invalid',kind:null,label:'Unknown value',amount:null}]}
+    ]});
+    if (path === '/admin/finance/period/2026-12') return send({period:'2026-12-01T00:00:00Z',requiredOutflow:null,availableOnDate:5000,shortfall:0,items:[{date:'invalid',kind:null,label:'Unknown value',amount:null}]});
+  }
   if (path.startsWith('/kyc/user/')) return send([]);
   if (path === '/admin/stats') return send({investors:12,totalInvestments:125000,totalProperties:4,totalRentalIncome:8200,pendingWithdrawals:2,pendingKyc:3});
   if (path === '/admin/finance/forecast') return send({superUserBalance:12000,periods:[
-    {period:'2026-12-01T00:00:00Z',requiredOutflow:4000,availableOnDate:5000,shortfall:0,items:[{date:'2026-12-05T00:00:00Z',propertyId:'property-1',propertyTitle:'Harbor House',kind:'Outflow:PaymentPlan',label:'Foundation',amount:-4000}]},
+    {period:'2026-12-01T00:00:00Z',requiredOutflow:4000,availableOnDate:5000,shortfall:0,items:[{date:'2026-12-05T00:00:00Z',propertyId:'property-1',propertyTitle:'Harbor House',kind:'Outflow:PaymentPlan',label:'Foundation',amount:-4000},{date:'2026-12-12T00:00:00Z',propertyId:'property-2',propertyTitle:'Harbor House',kind:'Inflow:Rent',label:'Rent',amount:500}]},
     {period:'2027-01-01T00:00:00Z',requiredOutflow:9000,availableOnDate:6000,shortfall:3000,items:[{date:'2027-01-10T00:00:00Z',propertyId:'property-1',propertyTitle:'Harbor House',kind:'Outflow:PaymentPlan',label:'Structure',amount:-9000}]}
   ]});
-  if (path === '/admin/finance/period/2026-12') return send({period:'2026-12-01T00:00:00Z',requiredOutflow:4000,availableOnDate:5000,shortfall:0,items:[{date:'2026-12-05T00:00:00Z',propertyId:'property-1',propertyTitle:'Harbor House',kind:'Outflow:PaymentPlan',label:'Foundation',amount:-4000}]});
+  if (path === '/admin/finance/period/2026-12') return send({period:'2026-12-01T00:00:00Z',requiredOutflow:4000,availableOnDate:5000,shortfall:0,items:[{date:'2026-12-05T00:00:00Z',propertyId:'property-1',propertyTitle:'Harbor House',kind:'Outflow:PaymentPlan',label:'Foundation',amount:-4000},{date:'2026-12-12T00:00:00Z',propertyId:'property-2',propertyTitle:'Harbor House',kind:'Inflow:Rent',label:'Rent',amount:500}]});
   if (path === '/admin/users' && url.searchParams.get('query')) {
     assert.equal(url.searchParams.get('query'),'Jane + Ops');
     return send([{id:'user-1',fullName:'Jane Operator',email:'jane@example.com',userRole:0,userRoleText:'Investor',permissions:0,permissionsText:[],isBlocked:false,isEmailConfirmed:true,createdAt:'2026-09-01'}]);
@@ -89,15 +97,28 @@ try {
   await page.getByRole('button',{name:'Next'}).click(); await page.getByText('Page 2 of 2',{exact:false}).waitFor();
 
   await page.goto(base+'/admin/finance'); await waitLoaded();
-  await page.getByRole('heading',{name:'Finance forecast'}).waitFor();
-  await page.getByText('SuperUser balance',{exact:true}).waitFor();
-  await page.getByText('Details · 1',{exact:true}).first().click();
+  await page.getByRole('heading',{name:russian?'Прогноз денежных потоков':'Finance forecast'}).waitFor();
+  await page.getByText(russian?'Текущий баланс SuperUser':'Current SuperUser balance',{exact:true}).waitFor();
+  await page.locator('.admin-finance-status[data-status="covered"]').filter({hasText:russian?'Покрытие есть':'Covered'}).waitFor();
+  await page.getByText(`${russian?'Детали':'Details'} · 2`,{exact:true}).first().click();
   await page.getByText('Harbor House',{exact:true}).first().waitFor();
-  await page.getByText(/Shortfall.*3,000/).waitFor();
-  await page.getByRole('link',{name:'Open month →'}).first().click();
+  await page.locator('.admin-finance-status[data-status="shortfall"]').waitFor();
+  await page.locator('.admin-finance-event').filter({hasText:'Foundation'}).getByText(russian?'Отток':'Outflow',{exact:true}).waitFor();
+  await page.locator('.admin-finance-event').filter({hasText:'Rent'}).getByText(russian?'Поступление':'Inflow',{exact:true}).waitFor();
+  await page.getByRole('link',{name:`${russian?'Открыть месяц':'Open month'} →`}).first().click();
   await page.waitForURL('**/admin/finance/2026-12'); await waitLoaded();
+  await page.locator('.admin-metrics').getByText(russian?'Покрытие есть':'Covered',{exact:true}).waitFor();
+  await page.locator('.admin-finance-event').filter({hasText:'Foundation'}).getByText(russian?'Отток':'Outflow',{exact:true}).waitFor();
+  await page.locator('.admin-finance-event').filter({hasText:'Rent'}).getByText(russian?'Поступление':'Inflow',{exact:true}).waitFor();
   assert.ok(calls.some(call=>call.path==='/admin/finance/forecast'&&call.method==='GET'));
   assert.ok(calls.some(call=>call.path==='/admin/finance/period/2026-12'&&call.method==='GET'));
+
+  mode='invalid'; await page.goto(base+'/admin/finance'); await waitLoaded();
+  await page.locator('.admin-finance-status[data-status="unknown"]').filter({hasText:russian?'Покрытие не подтверждено':'Coverage not confirmed'}).waitFor();
+  assert.equal(await page.locator('.admin-finance-status[data-status="covered"]').count(),0,'missing values must not be described as covered');
+  await page.goto(base+'/admin/finance/2026-12'); await waitLoaded();
+  await page.locator('.admin-metrics').getByText(russian?'Покрытие не подтверждено':'Coverage not confirmed',{exact:true}).waitFor();
+  await page.locator('.admin-finance-event').filter({hasText:'Unknown value'}).getByText(russian?'Тип не определён':'Type unknown',{exact:true}).waitFor();
 
   mode='error'; await page.goto(base+'/admin/investments'); await page.getByText('Admin fixture unavailable',{exact:true}).waitFor();
   mode='normal'; await page.getByRole('button',{name:'Try again'}).click(); await page.getByText('investment-1',{exact:true}).waitFor();
@@ -105,5 +126,5 @@ try {
   mode='forbidden'; await page.goto(base+'/admin'); await page.getByText('Access is unavailable for this account. Check your account status or sign in again.',{exact:true}).waitFor();
   assert.ok(calls.every(call => call.method === 'GET'));
   assert.deepEqual(errors,[]);
-  console.log('PASS admin role/demo UX guard (moderator and investor denied), authoritative 403, finance forecast/month views, filters, pagination, errors/empty states, five widths, no writes or real API calls');
+  console.log(`PASS admin role/demo UX guard (moderator and investor denied), authoritative 403, RU/EN finance forecast/month views, inflows/outflows, covered/shortfall/unknown states, filters, pagination, errors/empty states, five widths, no writes or real API calls (${locale})`);
 } finally { await browser.close(); }

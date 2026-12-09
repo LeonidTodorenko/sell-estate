@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const base = process.env.SMOKE_BASE_URL || 'http://127.0.0.1:4175';
+const locale = process.env.SMOKE_LOCALE || 'en-US';
 const key = 'ownersclub.web.session.v1';
 const auth = (demo = false, expired = false) => ({ accessToken: `header.${Buffer.from(JSON.stringify({ sub: demo ? 'demo-owner' : 'real-owner', isDemo: String(demo), exp: expired ? 1 : 9999999999 })).toString('base64url')}.test`, refreshToken: demo ? null : 'refresh', user: { id: demo ? 'demo-owner' : 'real-owner' }, isDemo: demo });
 const browser = await chromium.launch({ channel: 'msedge', headless: true });
-const context = await browser.newContext({ locale: 'en-US' });
+const context = await browser.newContext({ locale });
 const page = await context.newPage();
 const errors = [], calls = []; page.on('pageerror', e => errors.push(e.message));
 let mode = 'normal', demo = false, uploads = 0, refreshes = 0, docs = [];
@@ -42,8 +43,20 @@ await context.route('https://sell-estate.onrender.com/api/**', async route => {
     return send({ walletBalance: 100, investmentValue: 200, totalAssets: 300, rentalIncome: 120, combinedHistory: history, equityHistory: history, rentIncomeHistory: history });
   }
   if (path === '/users/me/rent-income-history') return send(empty ? [] : [{ title: 'Marina residence with a long property name '.repeat(3), timestamp: '2026-09-01T12:00:00Z', amount: 120 }]);
-  if (path === '/monthly-reports') { assert.ok(!demo); return send([]); }
-  if (path === '/demo/monthly-reports') { assert.ok(demo); return send(empty ? [] : [{ id:'r1', reportMonth:'2026-09-01', totalCapital: 300, capitalChange: -20, walletBalance:100, investmentValue:200, rentalIncome:120 }]); }
+  if (path === '/monthly-reports') {
+    assert.ok(!demo);
+    return send(empty ? [] : [
+      { id:'normal-nov', reportMonth:'2026-11-01', totalCapital:300, capitalChange:0, walletBalance:100, investmentValue:200, rentalIncome:20, commentary:'Initial report. No previous snapshot is available.' },
+      { id:'normal-dec', reportMonth:'2026-12-01', totalCapital:400, capitalChange:100, walletBalance:120, investmentValue:280, rentalIncome:30, commentary:'Investment value increased by 80.00 USD; wallet balance changed by 20.00 USD.' },
+    ]);
+  }
+  if (path === '/demo/monthly-reports') {
+    assert.ok(demo);
+    return send(empty ? [] : [
+      { id:'demo-nov', reportMonth:'2026-11-01', totalCapital:1000, capitalChange:0, walletBalance:400, investmentValue:600, rentalIncome:50, commentary:'Initial Demo snapshot. No previous Demo snapshot is available.' },
+      { id:'demo-dec', reportMonth:'2026-12-01', totalCapital:1100, capitalChange:100, walletBalance:400, investmentValue:700, rentalIncome:75, commentary:'Investment value increased by 100.00 USD.' },
+    ]);
+  }
   if (path === `/messages/inbox/${id}`) return send(empty ? [] : [{ id:'m1', title:'Portfolio update', content:'Text-only message <script>throw new Error()</script>', isRead:false, createdAt:'2026-09-01' }]);
   if (/^\/users\/[^/]+$/.test(path) && path !== '/users/admin-id') return send({id:path.split('/').pop(),avatarBase64:null});
   throw new Error(`Unexpected endpoint ${path}`);
@@ -67,7 +80,18 @@ try {
     check(`${demo ? 'demo' : 'production'}: five routes at five widths`);
     await page.goto(base + '/monthly-reports');
     await page.getByRole('navigation', { name:'Main navigation' }).getByRole('link',{name:'Monthly Reports'}).waitFor();
-    await visible(demo ? 'Demo capital composition' : 'No monthly snapshots yet');
+    const reports = page.locator('.report-grid > article');
+    await reports.first().waitFor();
+    assert.equal(await reports.count(),2,`${demo ? 'demo' : 'normal'} reports stay isolated and show November/December`);
+    assert.equal((await reports.nth(0).locator(':scope > h2').textContent()).trim(),'Dec 1, 2026');
+    assert.equal((await reports.nth(1).locator(':scope > h2').textContent()).trim(),'Nov 1, 2026');
+    assert.equal((await reports.nth(0).locator('dd').nth(0).textContent()).trim(),'+$100.00');
+    await reports.nth(0).getByRole('heading',{name:demo?'Demo capital composition':'Capital composition'}).waitFor();
+    assert.equal(await reports.locator('svg').count(),2,'each monthly report has an allocation chart');
+    await reports.nth(1).locator('summary').click();
+    await visible(demo ? 'Initial Demo snapshot. No previous Demo snapshot is available.' : 'Initial report. No previous snapshot is available.');
+    await reports.nth(0).locator('summary').click();
+    await visible(demo ? /investment value increased by 100\.00 USD/i : 'Investment value increased by 80.00 USD; wallet balance changed by 20.00 USD.');
     await page.goto(base + '/kyc'); await visible('No documents submitted');
     await page.getByLabel('Document image', { exact:true }).setInputFiles({ name:'document.png', mimeType:'image/png', buffer:png });
     await page.getByLabel('Selfie with document',{exact:true}).setInputFiles({name:'selfie.png',mimeType:'image/png',buffer:png});
@@ -116,4 +140,5 @@ try {
   }
   await setSession(auth(true,true)); await page.goto(base+'/finance'); await page.waitForURL('**/login'); assert.equal(refreshes,0); check('expired demo new route signs out without production refresh');
   assert.deepEqual(errors,[]); check('no browser exceptions');
+  console.log(`Monthly Reports used the existing English UI policy at browser locale ${locale}.`);
 } finally { await browser.close(); }

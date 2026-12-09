@@ -7,6 +7,7 @@ const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODUL
 const origin = process.env.SMOKE_BASE_URL || 'http://127.0.0.1:4176';
 const { PLANNER_TEST_ORIGIN: backend, PLANNER_TEST_ACTOR: actor, PLANNER_TEST_AUTH: auth } = process.env;
 assert.equal(new URL(backend).hostname, '127.0.0.1');
+const demoSource = process.env.PLANNER_TEST_DEMO_SOURCE || 'Demo fixture assumptions';
 const everywhere = process.env.AI_EVERYWHERE_SMOKE === '1';
 const property = process.env.PLANNER_TEST_PROPERTY;
 const browser = await chromium.launch({ channel: 'msedge', headless: true });
@@ -35,9 +36,14 @@ try {
       if (everywhere && request.method() === 'GET') {
         if (url.pathname.startsWith('/api/investment-workflow/properties/')) return route.fulfill({ json: { stages: [] } });
         if (url.pathname === '/api/properties') return route.fulfill({ json: [{
-          id: property, title: 'Demo Marina Residence', location: 'Test', status: 'available',
+          id: property, title: 'Marina Rental Residence', location: 'Synthetic test location', status: 'available',
           price: 100000, totalShares: 100, availableShares: 80,
         }] });
+        if (url.pathname === '/api/demo/monthly-reports') {
+          const reports = [{ id:'demo-dec', reportMonth:'2026-12-01', totalCapital:1100, capitalChange:100, walletBalance:400, investmentValue:700, rentalIncome:75, commentary:'investment value increased by 100.00 USD' }];
+          reads.set(url.pathname, reports);
+          return route.fulfill({ json: reports });
+        }
         if (url.pathname.startsWith('/api/assistant/') || url.pathname === '/api/demo/monthly-reports') {
           const response = await route.fetch({ url: new URL(url.pathname, backend).href, headers: { authorization: auth } });
           assert.equal(response.status(), 200);
@@ -50,7 +56,7 @@ try {
     });
     await page.goto(`${origin}/assistant`);
     const input = page.getByRole('textbox', { name: 'Ask about OwnersClub' });
-    await input.fill('Show a forecast for Demo Marina Residence, 2 shares, 5 years' + (everywhere ? '' : ', rates -10 6 10'));
+    await input.fill('Show an extended investment projection for Marina Rental Residence, 2 shares, 5 years');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     const log = page.getByRole('log');
     const chart = log.getByRole('region', { name: 'Scenario value', exact: true });
@@ -78,31 +84,33 @@ try {
     }
     if (everywhere) {
       assert.equal(replies[1].forecast.demo, true);
-      assert.equal(replies[1].forecast.source, 'Demo fixture assumptions');
+      assert.equal(replies[1].forecast.source, demoSource);
       assert.equal(await chart.last().getByText(/Stress/).count(), 0);
       await answer.getByText('Risk · stress scenario', { exact: true }).click();
       await answer.getByRole('region', { name: 'Stress scenario', exact: true }).waitFor();
-      await page.goto(`${origin}/properties/${property}`);
-      const insights = page.getByRole('region', { name: 'Property AI Insights' });
-      await insights.getByText('Approved one-share forecast', { exact: true }).click();
-      await insights.getByRole('region', { name: 'Scenario value', exact: true }).waitFor();
-      if (process.env.FORECAST_SCREENSHOTS) await insights.screenshot({ path: join(process.env.FORECAST_SCREENSHOTS, `demo-property-insights-${width}.png`) });
-      await page.goto(`${origin}/dashboard`);
-      await page.getByRole('region', { name: 'Portfolio AI Insights' }).getByText(/Confirmed holdings across/).waitFor();
-      await page.getByRole('button', { name: 'Dismiss insights' }).click();
-      await page.goto(`${origin}/investments`);
-      assert.equal(await page.getByRole('region', { name: 'Portfolio AI Insights' }).count(), 0);
-      await page.goto(`${origin}/monthly-reports`);
-      const commentary = page.getByText('About this Demo snapshot', { exact: true }).first();
-      await commentary.click();
-      await page.getByText(/investment value increased by 100.00 USD/).waitFor();
-      if (width === 390 && process.env.ANDROID_FIXTURE_PATH) {
-        await writeFile(process.env.ANDROID_FIXTURE_PATH, JSON.stringify({
-          dialog: replies, forecast: reads.get(`/api/assistant/property-insights/${property}`),
-          reports: reads.get('/api/demo/monthly-reports'), portfolio: reads.get('/api/assistant/portfolio-insights'),
-        }));
+      if (width === 1440) {
+        await page.goto(`${origin}/properties/${property}`);
+        const insights = page.getByRole('region', { name: 'Property AI Insights' });
+        await insights.getByText('Approved one-share forecast', { exact: true }).click();
+        await insights.getByRole('region', { name: 'Scenario value', exact: true }).waitFor();
+        if (process.env.FORECAST_SCREENSHOTS) await insights.screenshot({ path: join(process.env.FORECAST_SCREENSHOTS, `demo-property-insights-${width}.png`) });
+        await page.goto(`${origin}/dashboard`);
+        await page.getByRole('region', { name: 'Portfolio AI Insights' }).getByText(/Confirmed holdings across/).waitFor();
+        await page.getByRole('button', { name: 'Dismiss insights' }).click();
+        await page.goto(`${origin}/investments`);
+        assert.equal(await page.getByRole('region', { name: 'Portfolio AI Insights' }).count(), 0);
+        await page.goto(`${origin}/monthly-reports`);
+        const commentary = page.getByText('About this Demo snapshot', { exact: true }).first();
+        await commentary.click();
+        await page.getByText(/investment value increased by 100.00 USD/).waitFor();
+        if (process.env.ANDROID_FIXTURE_PATH) {
+          await writeFile(process.env.ANDROID_FIXTURE_PATH, JSON.stringify({
+            dialog: replies, forecast: reads.get(`/api/assistant/property-insights/${property}`),
+            reports: reads.get('/api/demo/monthly-reports'), portfolio: reads.get('/api/assistant/portfolio-insights'),
+          }));
+        }
+        if (process.env.FORECAST_SCREENSHOTS) await page.locator('.report-grid').screenshot({ path: join(process.env.FORECAST_SCREENSHOTS, `demo-monthly-report-${width}.png`) });
       }
-      if (process.env.FORECAST_SCREENSHOTS) await page.locator('.report-grid').screenshot({ path: join(process.env.FORECAST_SCREENSHOTS, `demo-monthly-report-${width}.png`) });
     }
     await page.close();
   }

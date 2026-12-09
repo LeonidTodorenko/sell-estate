@@ -34,6 +34,8 @@ const copy = {
   available: russian ? 'Доступно к дате' : 'Available by date',
   shortfall: russian ? 'Дефицит' : 'Shortfall',
   ok: russian ? 'Покрытие есть' : 'Covered',
+  coverageUnknown: russian ? 'Покрытие не подтверждено' : 'Coverage not confirmed',
+  eventUnknown: russian ? 'Тип не определён' : 'Type unknown',
   detail: russian ? 'Детали' : 'Details',
   openMonth: russian ? 'Открыть месяц' : 'Open month',
   noPeriods: russian ? 'Нет прогнозных месяцев' : 'No forecast periods',
@@ -55,16 +57,26 @@ const locale = russian ? 'ru-RU' : 'en-US';
 const finiteMoney = (value: unknown) => typeof value === 'number' && Number.isFinite(value)
   ? new Intl.NumberFormat(locale, { style: 'currency', currency: 'USD', maximumFractionDigits: 2 }).format(value)
   : '—';
-const monthKey = (value: string) => value.slice(0, 7);
+type CoverageState = 'shortfall' | 'covered' | 'unknown';
+const coverageState = (period: CashFlowPeriod): CoverageState => {
+  const { requiredOutflow, availableOnDate, shortfall } = period;
+  if (typeof requiredOutflow !== 'number' || !Number.isFinite(requiredOutflow) || requiredOutflow < 0 ||
+      typeof availableOnDate !== 'number' || !Number.isFinite(availableOnDate) ||
+      typeof shortfall !== 'number' || !Number.isFinite(shortfall) || shortfall < 0) return 'unknown';
+  const expectedShortfall = Math.max(0, requiredOutflow - availableOnDate);
+  if (Math.abs(expectedShortfall - shortfall) > 0.01) return 'unknown';
+  return shortfall > 0 ? 'shortfall' : 'covered';
+};
+const monthKey = (value: unknown) => typeof value === 'string' ? value.slice(0, 7) : '';
 const monthDate = (value: string) => {
   const match = /^(\d{4})-(\d{2})$/.exec(value);
   return match && Number(match[2]) >= 1 && Number(match[2]) <= 12
     ? new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, 1))
     : null;
 };
-const monthLabel = (value: string) => {
+const monthLabel = (value: unknown) => {
   const date = monthDate(monthKey(value));
-  return date ? new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'long', timeZone: 'UTC' }).format(date) : value;
+  return date ? new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'long', timeZone: 'UTC' }).format(date) : typeof value === 'string' ? value : '—';
 };
 const dateLabel = (value: string) => {
   const date = new Date(value);
@@ -72,23 +84,28 @@ const dateLabel = (value: string) => {
 };
 
 function PeriodSummary({ period, compact = false }: { period: CashFlowPeriod; compact?: boolean }) {
-  const deficit = typeof period.shortfall === 'number' && Number.isFinite(period.shortfall) && period.shortfall > 0;
+  const state = coverageState(period);
+  const status = state === 'shortfall' ? copy.shortfall : state === 'covered' ? copy.ok : copy.coverageUnknown;
   return <div className="admin-finance-summary">
     <Metric label={copy.required} value={finiteMoney(period.requiredOutflow)} />
     <Metric label={copy.available} value={finiteMoney(period.availableOnDate)} />
-    <Metric label={copy.shortfall} value={deficit ? finiteMoney(period.shortfall) : copy.ok} />
-    {compact && <span className="admin-finance-status" data-status={deficit ? 'shortfall' : 'covered'}>{deficit ? copy.shortfall : copy.ok}</span>}
+    <Metric label={copy.shortfall} value={state === 'shortfall' ? finiteMoney(period.shortfall) : state === 'covered' ? copy.ok : copy.coverageUnknown} />
+    {compact && <span className="admin-finance-status" data-status={state}>{status}</span>}
   </div>;
 }
 
 function EventRows({ items }: { items: CashFlowItem[] }) {
   return <div className="admin-finance-events">
     {items.map((item, index) => {
-      const isOutflow = item.kind.startsWith('Outflow') || item.amount < 0;
+      const amountIsValid = typeof item.amount === 'number' && Number.isFinite(item.amount);
+      const kind = typeof item.kind === 'string' ? item.kind : '';
+      const kindDirection = kind.startsWith('Outflow') ? 'outflow' : kind.startsWith('Inflow') ? 'inflow' : 'unknown';
+      const direction = kindDirection !== 'unknown' ? kindDirection : amountIsValid && item.amount < 0 ? 'outflow' : amountIsValid && item.amount > 0 ? 'inflow' : 'unknown';
+      const isOutflow = direction === 'outflow';
       return <article className="admin-finance-event" key={`${item.date}-${item.kind}-${index}`}>
         <time dateTime={item.date}>{dateLabel(item.date)}</time>
-        <div><span className={`tag ${isOutflow ? 'status-warning' : ''}`}>{isOutflow ? copy.negative : copy.positive}</span>
-          <strong>{item.label || item.kind || '—'}</strong>
+        <div><span className={`tag ${isOutflow ? 'status-warning' : ''}`}>{direction === 'outflow' ? copy.negative : direction === 'inflow' ? copy.positive : copy.eventUnknown}</span>
+          <strong>{item.label || kind || '—'}</strong>
           {item.propertyId && <Link className="identifier" to={`/admin/properties/${encodeURIComponent(item.propertyId)}`}>{item.propertyTitle || item.propertyId}</Link>}
         </div>
         <strong className={isOutflow ? 'admin-finance-negative' : 'admin-finance-positive'}>{finiteMoney(item.amount)}</strong>
@@ -109,14 +126,15 @@ export function AdminFinanceForecast() {
       {!data.periods?.length ? <Empty title={copy.noPeriods} /> : <section className="admin-finance-periods" aria-label={copy.forecast}>
         {data.periods.map(period => {
           const ym = monthKey(period.period);
-          const deficit = typeof period.shortfall === 'number' && Number.isFinite(period.shortfall) && period.shortfall > 0;
-          return <article className={`panel admin-finance-period${deficit ? ' has-shortfall' : ''}`} key={period.period}>
-            <header><h2>{monthLabel(period.period)}</h2><span className="admin-finance-status" data-status={deficit ? 'shortfall' : 'covered'}>{deficit ? `${copy.shortfall}: ${finiteMoney(period.shortfall)}` : copy.ok}</span></header>
+          const state = coverageState(period);
+          const status = state === 'shortfall' ? `${copy.shortfall}: ${finiteMoney(period.shortfall)}` : state === 'covered' ? copy.ok : copy.coverageUnknown;
+          return <article className={`panel admin-finance-period${state === 'shortfall' ? ' has-shortfall' : ''}`} key={period.period}>
+            <header><h2>{monthLabel(period.period)}</h2><span className="admin-finance-status" data-status={state}>{status}</span></header>
             <PeriodSummary period={period} />
             <details><summary>{copy.detail} · {period.items?.length ?? 0}</summary>
               {period.items?.length ? <EventRows items={period.items} /> : <Empty title={copy.noItems} />}
             </details>
-            <Link className="button secondary" to={`/admin/finance/${encodeURIComponent(ym)}`}>{copy.openMonth} →</Link>
+            {monthDate(ym) ? <Link className="button secondary" to={`/admin/finance/${encodeURIComponent(ym)}`}>{copy.openMonth} →</Link> : <span className="muted">{copy.invalidMonth}</span>}
           </article>;
         })}
       </section>}
@@ -143,7 +161,7 @@ function ValidFinanceMonth({ ym }: { ym: string }) {
       <button onClick={resource.retry}>{copy.refresh}</button>
     </Heading>
     <Resource resource={resource}>{period => <>
-      <section className="metrics admin-metrics"><Metric label={copy.required} value={finiteMoney(period.requiredOutflow)} /><Metric label={copy.available} value={finiteMoney(period.availableOnDate)} /><Metric label={copy.shortfall} value={period.shortfall > 0 ? finiteMoney(period.shortfall) : copy.ok} /></section>
+      <section className="metrics admin-metrics"><Metric label={copy.required} value={finiteMoney(period.requiredOutflow)} /><Metric label={copy.available} value={finiteMoney(period.availableOnDate)} /><Metric label={copy.shortfall} value={coverageState(period) === 'shortfall' ? finiteMoney(period.shortfall) : coverageState(period) === 'covered' ? copy.ok : copy.coverageUnknown} /></section>
       <p className="muted">{copy.readOnlyNote}</p>
       <section className="panel admin-finance-month"><h2>{copy.items}</h2>
         {period.items?.length ? <EventRows items={period.items} /> : <Empty title={copy.noItems} />}
