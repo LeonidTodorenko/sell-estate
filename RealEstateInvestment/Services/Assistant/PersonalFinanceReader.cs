@@ -15,7 +15,7 @@ internal sealed class PersonalFinanceReader(AppDbContext db, ClaimsPrincipal pri
     private readonly Guid owner = principal.GetUserId();
     private readonly bool demo = principal.IsDemo();
 
-    private sealed record Holding(Guid PropertyId, string Title, int Shares, decimal Invested, decimal Price, int Capacity, decimal Rent);
+    private sealed record Holding(Guid PropertyId, string Title, int Shares, decimal Invested, decimal Price, int Capacity, decimal? Rent);
     private sealed record Application(string Title, int Shares, decimal Amount, string Status, DateTime Created,
         decimal Price, int Capacity);
     private sealed record Offer(string Title, int Shares, decimal Price, int Capacity);
@@ -55,10 +55,12 @@ internal sealed class PersonalFinanceReader(AppDbContext db, ClaimsPrincipal pri
         var holdings = await (demo
             ? from i in db.DemoInvestments where i.DemoUserId == owner && i.Shares > 0
               join p in db.Properties on i.PropertyId equals p.Id
-              select new Holding(p.Id, p.Title, i.Shares, i.InvestedAmount, p.Price, p.TotalShares, p.MonthlyRentalIncome)
+              select new Holding(p.Id, p.Title, i.Shares, i.InvestedAmount, p.Price, p.TotalShares,
+                  p.MonthlyRentalIncome > 0 ? p.MonthlyRentalIncome : (decimal?)null)
             : from i in db.Investments where i.UserId == owner && i.Shares > 0
               join p in db.Properties on i.PropertyId equals p.Id
-              select new Holding(p.Id, p.Title, i.Shares, i.InvestedAmount, p.Price, p.TotalShares, p.MonthlyRentalIncome)).ToListAsync(ct);
+              select new Holding(p.Id, p.Title, i.Shares, i.InvestedAmount, p.Price, p.TotalShares,
+                  p.MonthlyRentalIncome > 0 ? p.MonthlyRentalIncome : (decimal?)null)).ToListAsync(ct);
 
         if (topic == "investments")
         {
@@ -72,9 +74,20 @@ internal sealed class PersonalFinanceReader(AppDbContext db, ClaimsPrincipal pri
 
         if (topic == "rental-income")
         {
-            var estimate = Money(holdings.Sum(x => Value(Math.Max(0m, x.Rent), x.Capacity, x.Shares)));
-            return Answer("rental-income", L($"Estimated gross rent per month: {estimate}. Based on configured property rent and shares held. Actual payouts and fees may differ. An unconfigured rate contributes zero to this estimate.",
-                $"Расчётный валовой доход от аренды в месяц: {estimate}. Основан на заданной аренде и долях во владении. Фактические выплаты и комиссии могут отличаться. Если ставка не задана, объект даёт ноль в этом расчёте."),
+            var missing = holdings.Any(x => x.Rent is null || x.Capacity <= 0);
+            var known = holdings.Where(x => x.Rent is not null && x.Capacity > 0)
+                .Sum(x => Value(x.Rent!.Value, x.Capacity, x.Shares));
+            var answer = holdings.Count == 0
+                ? L("Estimated configured rent amount per month: 0.00 USD because no held shares were found.", "Расчётная месячная сумма аренды: 0.00 USD, поскольку долей во владении не найдено.")
+                : missing && known == 0
+                    ? L("Potential rent is unavailable because one or more held properties lack a configured rental amount or valid share total.",
+                        "Потенциальный доход от аренды недоступен: для одной или нескольких позиций не задана арендная сумма либо некорректно указано общее число долей.")
+                    : L($"Known configured rent amount per month: {Money(known)}. A complete portfolio total is unavailable because one or more held properties lack a configured rental amount or valid share total.",
+                        $"Известная месячная сумма аренды по настроенным ставкам: {Money(known)}. Полная сумма по портфелю недоступна: для одной или нескольких позиций не задана арендная сумма либо некорректно указано общее число долей.");
+            if (!missing && holdings.Count > 0)
+                answer = L($"Estimated configured rent amount per month: {Money(known)}. Based on configured property rent and shares held. Actual payouts and fees may differ.",
+                    $"Расчётная месячная сумма аренды: {Money(known)}. Основана на заданной аренде и долях во владении. Фактические выплаты и комиссии могут отличаться.");
+            return Answer("rental-income", answer,
                 now, "OwnersClub Investments / Property rent");
         }
 

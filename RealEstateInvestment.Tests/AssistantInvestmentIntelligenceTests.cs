@@ -3,12 +3,94 @@ using System.Text.Json;
 using System.Net.Http.Json;
 using RealEstateInvestment.Models;
 using RealEstateInvestment.Services.Assistant;
+using RealEstateInvestment.Services.Forecast;
 using Xunit;
 
 namespace RealEstateInvestment.Tests;
 
 public sealed class AssistantInvestmentIntelligenceTests
 {
+    [Fact]
+    public async Task ExtendedInvestmentForecastRecognizesMarinaRentalResidenceAndReturnsServerChart()
+    {
+        using var host = new AssistantTestHost();
+        Seed(host, "Marina Rental Residence");
+        var property = host.PropertyId;
+        var approval = new ForecastRateApproval(new(-10, 2, 6), "Test committee assumptions", DateOnly.FromDateTime(DateTime.UtcNow));
+        host.Login(host.Admin, role: "admin");
+        Assert.Equal(HttpStatusCode.NoContent, (await host.Client.PutAsJsonAsync($"/api/admin/forecast-rates?propertyId={property}", approval)).StatusCode);
+        host.Login(host.Actor);
+
+        var answer = await Ask(host, "Show an extended investment projection for Marina Rental Residence");
+
+        Assert.Equal("investment-scenario", answer.Topic);
+        Assert.True(answer.Forecast is not null, $"{answer.Status}: {answer.Answer}");
+        Assert.Equal(property, answer.Forecast.Data.PropertyId);
+        Assert.Equal(2m, answer.Forecast.Data.Scenarios.Single(s => s.Id == "base").AnnualGrowthPercent);
+        Assert.False(answer.Forecast.Rental);
+        Assert.Null(answer.Forecast.Data.RentAssumptions);
+        Assert.Contains(answer.Forecast.Data.CashFlow, point => point.Year == 5);
+        Assert.Contains(answer.Forecast.Data.RentalProjection.MissingInputs, key => key == "rentStartDate");
+
+        var asOf = DateOnly.FromDateTime(DateTime.UtcNow);
+        var request = new ForecastRequest(1, approval.Rates, asOf, [1, 3, 5, 10], null);
+        var plannerResponse = await host.Client.PostAsJsonAsync($"/api/properties/{property}/investment-forecast", request);
+        plannerResponse.EnsureSuccessStatusCode();
+        var plannerData = await plannerResponse.Content.ReadFromJsonAsync<ForecastResponse>();
+        var propertyInsight = await host.Client.GetFromJsonAsync<AssistantAnswer>($"/api/assistant/property-insights/{property}");
+        Assert.Equal(JsonSerializer.Serialize(plannerData), JsonSerializer.Serialize(propertyInsight!.Forecast!.Data));
+    }
+
+    [Fact]
+    public async Task AvailableBalanceRecommendationsAndFollowUpAreReadOnlySimulations()
+    {
+        using var host = new AssistantTestHost();
+        var creek = Seed(host, "Marina Rental Residence");
+        host.Login(host.Actor);
+
+        var options = await Ask(host, "What can I buy with my current balance?");
+        Assert.Equal("investment-recommendation", options.Topic);
+        Assert.Contains("shares are available", options.Answer);
+        Assert.Contains("leaving 100.00 USD", options.Answer);
+        Assert.Contains("Creek Residence", options.Answer);
+        Assert.Contains("0.0% to 90.0%", options.Answer);
+
+        var forecast = await Ask(host, "Show an extended investment forecast for this property, 3 years, rates -10 0 1", options.ConversationId);
+        Assert.Equal(creek, forecast.Forecast!.Data.PropertyId);
+        Assert.Equal(3, forecast.Forecast.Horizon);
+        var longer = await Ask(host, "And for 10 years?", options.ConversationId);
+        Assert.Equal(10, longer.Forecast!.Horizon);
+
+        var comparison = await Ask(host, "Compare this with Marina Rental Residence", options.ConversationId);
+        Assert.Contains("Creek Residence", comparison.Answer);
+        Assert.Contains("Marina Rental Residence", comparison.Answer);
+
+        var modeled = await Ask(host, "And if I buy five shares?", options.ConversationId);
+        Assert.Contains("5 shares", modeled.Answer);
+        Assert.Contains("wallet remaining would be -3500.00 USD", modeled.Answer);
+        Assert.Contains("0.0% to 97.8%", modeled.Answer);
+        Assert.Contains("simulation only", modeled.Answer);
+        host.WithDb(db => Assert.Equal(1000m, db.Users.Single(user => user.Id == host.Actor).WalletBalance));
+
+        var russianOptions = await Ask(host, "Что можно купить на текущий баланс?");
+        Assert.Contains("Лимит с учётом баланса", russianOptions.Answer);
+        var russianModel = await Ask(host, "А если купить пять долей?", russianOptions.ConversationId);
+        Assert.Contains("5 долей", russianModel.Answer);
+        Assert.Contains("Это только моделирование", russianModel.Answer);
+        Assert.Equal(HttpStatusCode.NoContent,
+            (await host.Client.DeleteAsync($"/api/assistant/conversations/{russianOptions.ConversationId}")).StatusCode);
+        var afterReset = await Ask(host, "А если купить пять долей?", russianOptions.ConversationId);
+        Assert.NotEqual(russianOptions.ConversationId, afterReset.ConversationId);
+        Assert.Null(afterReset.Forecast);
+        Assert.Equal("unknown", afterReset.Status);
+
+        var freshOptions = await Ask(host, "What can I buy with my current balance?");
+        var specificProperty = await Ask(host, "If I purchase one share in Marina Rental Residence?", freshOptions.ConversationId);
+        Assert.Contains("Marina Rental Residence", specificProperty.Answer);
+        Assert.Contains("1 share at 1000.00 USD cost 1000.00 USD", specificProperty.Answer);
+        Assert.Contains("wallet remaining would be 0.00 USD", specificProperty.Answer);
+    }
+
     [Fact]
     public async Task ChatKeepsScenarioAcrossTurnsAndIsolatesAccounts()
     {
@@ -102,6 +184,8 @@ public sealed class AssistantInvestmentIntelligenceTests
         Assert.Contains("Creek Residence", list.Answer);
         Assert.True(list.Answer.IndexOf("Creek Residence", StringComparison.Ordinal) < list.Answer.IndexOf("Marina Residence", StringComparison.Ordinal));
         Assert.Contains("Already held", list.Answer);
+        Assert.Contains("Conditional one-year position values", list.Answer);
+        Assert.Contains("stress 704.00 USD, base 808.00 USD, optimistic 824.00 USD", list.Answer);
         var market = await Ask(host, "Dubai market");
         Assert.Equal("dubai-market", market.Topic);
         Assert.Contains("unavailable", market.Answer);

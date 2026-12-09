@@ -12,6 +12,18 @@ namespace RealEstateInvestment.Tests;
 public sealed class PersonalFinanceAssistantTests
 {
     [Fact]
+    public async Task RentalEstimateDoesNotReplaceMissingPropertyRateWithZero()
+    {
+        using var host = new AssistantTestHost();
+        host.Login(host.Actor);
+
+        var answer = await Ask(host, "projected rental income");
+
+        Assert.Contains("Potential rent is unavailable", answer.Answer);
+        Assert.DoesNotContain("0.00 USD", answer.Answer);
+    }
+
+    [Fact]
     public async Task ReadsOnlyTheJwtAccountAndNeverCallsGeminiForPersonalQuestions()
     {
         using var host = new AssistantTestHost(services => services.AddSingleton<IAssistantConversationProvider, UnexpectedProvider>());

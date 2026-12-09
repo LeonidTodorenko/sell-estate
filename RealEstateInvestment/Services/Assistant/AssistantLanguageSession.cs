@@ -32,6 +32,7 @@ public sealed class AssistantLanguageSession : IDisposable
         public bool Russian { get; set; }
         public bool LanguageSelected { get; set; }
         internal ScenarioContext? Scenario { get; set; }
+        internal InvestmentChoiceContext? InvestmentChoice { get; set; }
         public string? AccountTopic { get; set; }
         public IReadOnlyList<string> LastSourceSections { get; set; } = [];
         public List<AssistantTurn> Turns { get; } = [];

@@ -16,7 +16,7 @@ internal sealed record ScenarioContext(Guid? PropertyId = null, int Shares = 1, 
 internal static class ScenarioConversation
 {
     private static Regex Pattern(string value) => new(value, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-    private static readonly Regex Intent = Pattern(@"(?<!\p{L})(?:chart|forecast|scenario|график\w*|прогноз\w*|сценари\w*)(?!\p{L})");
+    private static readonly Regex Intent = Pattern(@"(?<!\p{L})(?:chart|forecast|projection|outlook|scenario|investment\s+(?:forecast|projection|outlook)|график\w*|прогноз\w*|проекци\w*|сценари\w*)(?!\p{L})");
     private static readonly Regex Transaction = Pattern(@"payment|deposit|withdraw|balance|portfolio|wallet|сч[её]т|баланс|портфел|плат[её]ж|заявк|вывод|пополн");
     private static readonly Regex Switch = Pattern(@"(?:^(?:and\s+)?(?:for|для)\s+\p{L}|(?:instead|вместо)\b|(?:chart|forecast|график|прогноз)\s+(?:for|для)\s+\p{L})");
     private static readonly Regex FollowUp = Pattern(@"^(?:(?:and |what if |а если |если )?(?:make it |change (?:it |that )?(?:to )?|take |use |взять |сделай |поставь |измени (?:на )?)?(?:\d|with rent\b|without rent\b|rates?\s+-?\d|fee\s+\d|с арендой\b|без аренды\b|ставки\s+-?\d|комисси\w*\s+\d)|(?:and |а )?(?:for|для)\s+)");
@@ -31,18 +31,25 @@ internal static class ScenarioConversation
     internal static async Task<AssistantAnswer?> ReadAsync(AppDbContext db, string input,
         AssistantLanguageSession.Conversation conversation, CancellationToken ct, bool demo = false, Guid? propertyId = null)
     {
-        var active = propertyId is { } selected ? new ScenarioContext(PropertyId: selected) : conversation.Scenario;
+        var active = propertyId is { } selected ? new ScenarioContext(PropertyId: selected)
+            : conversation.Scenario ?? (conversation.InvestmentChoice is { } choice ? new ScenarioContext(PropertyId: choice.PropertyId) : null);
         var initial = Intent.IsMatch(input) && !Pattern(@"payment schedule|график\w* платеж").IsMatch(input);
         if (Transaction.IsMatch(input) || GeneralQuestion.IsMatch(input) ||
             (!initial && (active is null || !FollowUp.IsMatch(input)))) return null;
         var shares = Shares.Match(input);
         var years = Years.Match(input);
-        var rental = Rental.IsMatch(input);
+        var contextualReference = conversation.InvestmentChoice is not null &&
+            Pattern(@"\b(?:this|that|it|this property|этот объект|эта недвижимость)\b").IsMatch(input);
         var fee = Fee.Match(input);
         var rates = Rates.Match(input);
         var properties = await db.Properties.ExcludeTechnicalFixtures().AsNoTracking().Where(p => p.Status != "declined")
             .Select(p => new { p.Id, p.Title }).ToListAsync(ct);
         var matches = AssistantPropertyNames.Match(input, properties, p => p.Title);
+        var scenarioText = input;
+        foreach (var catalogEntry in properties)
+            if (!string.IsNullOrWhiteSpace(catalogEntry.Title))
+                scenarioText = Regex.Replace(scenarioText, Regex.Escape(catalogEntry.Title), " ", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        var rental = Rental.IsMatch(scenarioText);
         if (!initial && !shares.Success && !years.Success && !rental && !fee.Success && !rates.Success && !(active?.Rental == true && Date.IsMatch(input)) && matches.Length == 0)
             return null;
 
@@ -54,7 +61,7 @@ internal static class ScenarioConversation
             return Reply("Which property should I use for the chart?", "По какому объекту построить график?");
 
         var state = active ?? new();
-        if (state.PropertyId is not null && matches.Length == 0 && Switch.IsMatch(input))
+        if (state.PropertyId is not null && matches.Length == 0 && Switch.IsMatch(input) && !contextualReference)
             return Reply("I could not match that property. Enter its full catalog name.", "Не удалось найти объект. Укажите полное название из каталога.");
         if (matches.Length == 1 && matches[0].Id != state.PropertyId)
             state = state with { PropertyId = matches[0].Id, RentalStart = null, Fee = null, Growth = null };
@@ -119,6 +126,8 @@ internal static class ScenarioConversation
         var request = new ForecastRequest(state.Shares, growth, null, [.. new[] { 1, 3, 5, 10, state.Horizon }.Distinct()],
             includeRental ? new(state.RentalStart, state.Fee, null) : null);
         var data = InvestmentForecast.Calculate(property, request, today);
+        conversation.InvestmentChoice = new(property.Id, property.Title, state.Shares,
+            property.TotalShares > 0 ? property.Price / property.TotalShares : 0m);
         return Reply("Scenario based on the saved valuation and your assumptions. Prices can fall and payouts are uncertain.",
             "Сценарий по сохранённой оценке и вашим допущениям. Стоимость может снизиться, выплаты не гарантированы.")
             with {
