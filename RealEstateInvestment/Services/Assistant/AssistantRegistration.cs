@@ -46,9 +46,11 @@ public static class AssistantRegistration
         });
         var geminiTimeout = TimeSpan.FromMilliseconds(Math.Clamp(
             configuration?.GetValue<int?>("Assistant:Gemini:TimeoutMs") ?? 12000, 500, 15000));
+        var hasFallback = AssistantOrchestrator.HasConfiguredOpenAiCompatibleProvider(configuration);
+        var minimumRequestTimeout = Math.Max((int)geminiTimeout.TotalMilliseconds + 2000, hasFallback ? 17000 : 15000);
         var requestTimeout = TimeSpan.FromMilliseconds(Math.Clamp(
-            configuration?.GetValue<int?>("Assistant:RequestTimeoutMs") ?? 15000,
-            (int)geminiTimeout.TotalMilliseconds + 2000, 18000));
+            configuration?.GetValue<int?>("Assistant:RequestTimeoutMs") ?? minimumRequestTimeout,
+            minimumRequestTimeout, 18000));
         services.AddRequestTimeouts(options =>
         {
             options.AddPolicy(Policy, TimeSpan.FromSeconds(5));
