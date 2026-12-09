@@ -28,10 +28,31 @@ public sealed class AssistantOrchestratorTests
         Assert.Equal(1, backup.Calls);
     }
 
-    [Fact]
-    public async Task DoesNotFailOverOnSafetyOrAuthorizationRejection()
+    [Theory]
+    [InlineData("provider_5xx", 503)]
+    [InlineData("provider_timeout", null)]
+    [InlineData("local_rate_limit", 429)]
+    public async Task SwitchesOnTemporaryFailuresOnlyOnce(string reason, int? status)
     {
-        var primary = new FixedProvider(new(null, "provider_filtered", ProviderStatus: 200));
+        var primary = new FixedProvider(new(null, reason, 10, status));
+        var backup = new FixedProvider(new(new AssistantAnswer("answered", "v1", null, "ok", []), "generated"));
+        var orchestrator = new AssistantOrchestrator(
+            [new("gemini", 100, "gemini-flash", primary), new("compatible", 200, "local-model", backup)],
+            NullLogger<AssistantOrchestrator>.Instance);
+
+        var result = await orchestrator.GenerateAsync("hello", false, [], [], default);
+
+        Assert.Equal("generated", result.Reason);
+        Assert.Equal(1, primary.Calls);
+        Assert.Equal(1, backup.Calls);
+    }
+
+    [Theory]
+    [InlineData("provider_filtered", 200)]
+    [InlineData("provider_401", 401)]
+    public async Task DoesNotFailOverOnSafetyOrAuthorizationRejection(string reason, int status)
+    {
+        var primary = new FixedProvider(new(null, reason, ProviderStatus: status));
         var backup = new FixedProvider(new(new AssistantAnswer("answered", "v1", null, "must not run", []), "generated"));
         var orchestrator = new AssistantOrchestrator(
             [new("gemini", 100, "gemini-flash", primary), new("compatible", 200, "local-model", backup)],
@@ -39,7 +60,7 @@ public sealed class AssistantOrchestratorTests
 
         var result = await orchestrator.GenerateAsync("hello", false, [], [], default);
 
-        Assert.Equal("provider_filtered", result.Reason);
+        Assert.Equal(reason, result.Reason);
         Assert.Equal(1, primary.Calls);
         Assert.Equal(0, backup.Calls);
     }
