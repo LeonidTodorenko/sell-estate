@@ -119,7 +119,7 @@ namespace RealEstateInvestment.Services
             await SendEmailAsync(adminEmail, subject, htmlMessage);
         }
 
-        public async Task SendEmailWithAttachmentAsync(
+        public virtual async Task<bool> SendEmailWithAttachmentAsync(
       string toEmail,
       string subject,
       string htmlMessage,
@@ -141,7 +141,7 @@ namespace RealEstateInvestment.Services
             {
                 _logger.LogError("SMTP host is not configured for SendEmailWithAttachmentAsync");
                 await LogError("SMTP host not configured (attachment email)", toEmail);
-                return;
+                return false;
             }
 
             int port = 587;
@@ -189,6 +189,7 @@ namespace RealEstateInvestment.Services
                 }
 
                 _logger.LogInformation("SMTP email with attachment sent to {To}", toEmail);
+                return true;
             }
             catch (Exception ex)
             {
@@ -203,6 +204,7 @@ namespace RealEstateInvestment.Services
                 await LogError(ex.Message, toEmail);
 
                 await _context.SaveChangesAsync();
+                return false;
             }
         }
 

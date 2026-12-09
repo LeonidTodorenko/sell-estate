@@ -265,7 +265,18 @@ namespace RealEstateInvestment.Services
                         entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(30);
                         return Commentary();
                     });
-                await _email.SendEmailWithAttachmentAsync(
+                var periodKey = periodStart.ToString("yyyy-MM");
+                await using var sendTransaction = await _db.Database.BeginTransactionAsync();
+                var lockKey = $"monthly-report-email:{userId:D}:{periodKey}";
+                await _db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtext({lockKey}))");
+                if (await _db.ActionLogs.AsNoTracking().AnyAsync(x =>
+                    x.UserId == userId && x.Action == "MonthlyReportEmailSubmitted" && x.Details == periodKey))
+                {
+                    await sendTransaction.CommitAsync();
+                    return;
+                }
+
+                var submitted = await _email.SendEmailWithAttachmentAsync(
                     user.Email,
                     title,
                     $"<p>Hello, {System.Net.WebUtility.HtmlEncode(user.FullName)}!</p>" +
@@ -273,6 +284,17 @@ namespace RealEstateInvestment.Services
                     $"monthly-report-{periodStart:yyyy-MM}.pdf",
                     pdfBytes
                 );
+                if (submitted)
+                {
+                    _db.ActionLogs.Add(new ActionLog
+                    {
+                        UserId = userId,
+                        Action = "MonthlyReportEmailSubmitted",
+                        Details = periodKey
+                    });
+                }
+                await _db.SaveChangesAsync();
+                await sendTransaction.CommitAsync();
             }
             catch (Exception ex)
             {

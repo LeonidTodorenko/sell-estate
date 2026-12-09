@@ -17,6 +17,19 @@ namespace RealEstateInvestment.Tests;
 [Collection("RestoredPostgres")]
 public class Financial262CTests
 {
+    private sealed class SuccessfulEmailService(RealEstateInvestment.Data.AppDbContext db)
+        : EmailService(new ConfigurationBuilder().Build(), db, NullLogger<EmailService>.Instance, null!)
+    {
+        public int SubmissionCount { get; private set; }
+
+        public override Task<bool> SendEmailWithAttachmentAsync(string toEmail, string subject, string htmlMessage,
+            string attachmentFileName, byte[] attachmentBytes, string attachmentContentType = "application/pdf")
+        {
+            SubmissionCount++;
+            return Task.FromResult(true);
+        }
+    }
+
     private static FinancialTestHost Host(IInterceptor? fault = null) => new(interceptor: fault, isolatedPostgres: Environment.GetEnvironmentVariable("QA262B_DB")!);
     private static Task Expire(FinancialTestHost h) => (Task)typeof(ScheduledTaskService)
         .GetMethod("RunExpiredShareOfferProcessing", BindingFlags.Instance | BindingFlags.NonPublic)!
@@ -293,7 +306,7 @@ public class Financial262CTests
     }
 
     [Local262BFact]
-    public async Task Monthly_and_audit_repeat_email_attempts_have_no_durable_guard()
+    public async Task Monthly_email_retries_when_smtp_submission_fails_without_sending_externally()
     {
         using var h = Host();
         var auditRecipient = $"audit-{Guid.NewGuid()}@example.invalid";
@@ -315,6 +328,28 @@ public class Financial262CTests
             Assert.Equal(2, db.ActionLogs.Count(x => x.Action == "EmailError" && x.Details.Contains(address)));
             Assert.Equal(2, db.ActionLogs.Count(x => x.Action == "EmailError" && x.Details.Contains(auditRecipient)));
         });
+    }
+
+    [Local262BFact]
+    public async Task Monthly_email_submission_is_durable_and_concurrency_safe()
+    {
+        using var h = Host();
+        var period = new DateTime(2026, 11, 1, 0, 0, 0, DateTimeKind.Utc);
+        async Task<int> Submit()
+        {
+            using var scope = h.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<RealEstateInvestment.Data.AppDbContext>();
+            var email = new SuccessfulEmailService(db);
+            await new MonthlyReportService(db, email, NullLogger<MonthlyReportService>.Instance)
+                .GenerateAndSendMonthlyReportAsync(h.Actor, period);
+            return email.SubmissionCount;
+        }
+
+        var submissions = await Task.WhenAll(Submit(), Submit());
+        Assert.Equal(1, submissions.Sum());
+        Assert.Equal(0, await Submit());
+        h.WithDb(db => Assert.Single(db.ActionLogs.Where(x => x.UserId == h.Actor
+            && x.Action == "MonthlyReportEmailSubmitted" && x.Details == "2026-11")));
     }
 
     [Local262BFact]
