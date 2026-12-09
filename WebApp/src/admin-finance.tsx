@@ -58,13 +58,39 @@ const finiteMoney = (value: unknown) => typeof value === 'number' && Number.isFi
   ? new Intl.NumberFormat(locale, { style: 'currency', currency: 'USD', maximumFractionDigits: 2 }).format(value)
   : '—';
 type CoverageState = 'shortfall' | 'covered' | 'unknown';
+interface DecimalValue { coefficient: bigint; scale: number }
+const decimalValue = (value: number): DecimalValue | null => {
+  const match = /^(-?)(\d+)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(value.toString());
+  if (!match) return null;
+  const fraction = match[3] ?? '';
+  const exponent = Number(match[4] ?? 0);
+  if (!Number.isSafeInteger(exponent)) return null;
+  let coefficient = BigInt(`${match[2]}${fraction}`);
+  let scale = fraction.length - exponent;
+  if (match[1] === '-') coefficient = -coefficient;
+  if (scale < 0) {
+    coefficient *= 10n ** BigInt(-scale);
+    scale = 0;
+  }
+  while (scale > 0 && coefficient % 10n === 0n) {
+    coefficient /= 10n;
+    scale--;
+  }
+  return { coefficient, scale };
+};
 const coverageState = (period: CashFlowPeriod): CoverageState => {
   const { requiredOutflow, availableOnDate, shortfall } = period;
   if (typeof requiredOutflow !== 'number' || !Number.isFinite(requiredOutflow) || requiredOutflow < 0 ||
       typeof availableOnDate !== 'number' || !Number.isFinite(availableOnDate) ||
       typeof shortfall !== 'number' || !Number.isFinite(shortfall) || shortfall < 0) return 'unknown';
-  const expectedShortfall = Math.max(0, requiredOutflow - availableOnDate);
-  if (Math.abs(expectedShortfall - shortfall) > 0.01) return 'unknown';
+  const required = decimalValue(requiredOutflow);
+  const available = decimalValue(availableOnDate);
+  const reported = decimalValue(shortfall);
+  if (!required || !available || !reported) return 'unknown';
+  const scale = Math.max(required.scale, available.scale, reported.scale);
+  const units = (value: DecimalValue) => value.coefficient * 10n ** BigInt(scale - value.scale);
+  const expectedShortfall = units(required) - units(available);
+  if ((expectedShortfall > 0n ? expectedShortfall : 0n) !== units(reported)) return 'unknown';
   return shortfall > 0 ? 'shortfall' : 'covered';
 };
 const monthKey = (value: unknown) => typeof value === 'string' ? value.slice(0, 7) : '';
@@ -81,6 +107,12 @@ const monthLabel = (value: unknown) => {
 const dateLabel = (value: string) => {
   const date = new Date(value);
   return Number.isFinite(date.getTime()) ? new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' }).format(date) : '—';
+};
+const eventDirections: Record<string, 'outflow' | 'inflow'> = {
+  'Outflow:PaymentPlan': 'outflow',
+  'Inflow:Rent': 'inflow',
+  'Inflow:Sale': 'inflow',
+  'Inflow:User': 'inflow',
 };
 
 function PeriodSummary({ period, compact = false }: { period: CashFlowPeriod; compact?: boolean }) {
@@ -99,16 +131,20 @@ function EventRows({ items }: { items: CashFlowItem[] }) {
     {items.map((item, index) => {
       const amountIsValid = typeof item.amount === 'number' && Number.isFinite(item.amount);
       const kind = typeof item.kind === 'string' ? item.kind : '';
-      const kindDirection = kind.startsWith('Outflow') ? 'outflow' : kind.startsWith('Inflow') ? 'inflow' : 'unknown';
-      const direction = kindDirection !== 'unknown' ? kindDirection : amountIsValid && item.amount < 0 ? 'outflow' : amountIsValid && item.amount > 0 ? 'inflow' : 'unknown';
+      const expectedDirection = Object.prototype.hasOwnProperty.call(eventDirections, kind)
+        ? eventDirections[kind] : undefined;
+      const direction = amountIsValid && expectedDirection &&
+        (expectedDirection === 'outflow' ? item.amount < 0 : item.amount > 0)
+        ? expectedDirection : 'unknown';
       const isOutflow = direction === 'outflow';
+      const amountClass = direction === 'outflow' ? 'admin-finance-negative' : direction === 'inflow' ? 'admin-finance-positive' : undefined;
       return <article className="admin-finance-event" key={`${item.date}-${item.kind}-${index}`}>
         <time dateTime={item.date}>{dateLabel(item.date)}</time>
         <div><span className={`tag ${isOutflow ? 'status-warning' : ''}`}>{direction === 'outflow' ? copy.negative : direction === 'inflow' ? copy.positive : copy.eventUnknown}</span>
           <strong>{item.label || kind || '—'}</strong>
           {item.propertyId && <Link className="identifier" to={`/admin/properties/${encodeURIComponent(item.propertyId)}`}>{item.propertyTitle || item.propertyId}</Link>}
         </div>
-        <strong className={isOutflow ? 'admin-finance-negative' : 'admin-finance-positive'}>{finiteMoney(item.amount)}</strong>
+        <strong className={amountClass}>{finiteMoney(item.amount)}</strong>
       </article>;
     })}
   </div>;

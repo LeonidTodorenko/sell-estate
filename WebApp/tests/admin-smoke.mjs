@@ -17,6 +17,22 @@ const page = await context.newPage();
 page.setDefaultTimeout(10000);
 const calls = [], errors = [];
 let mode = 'normal';
+const regressionEvents = [
+  {date:'2026-12-02T00:00:00Z',kind:'Outflow:PaymentPlan',label:'Payment plan',amount:-10},
+  {date:'2026-12-03T00:00:00Z',kind:'Inflow:Rent',label:'Rent event',amount:10},
+  {date:'2026-12-04T00:00:00Z',kind:'Unknown:Positive',label:'Unknown positive',amount:5},
+  {date:'2026-12-05T00:00:00Z',label:'Missing kind',amount:5},
+  {date:'2026-12-06T00:00:00Z',kind:'Inflow:Rent',label:'Negative rent',amount:-5},
+  {date:'2026-12-07T00:00:00Z',kind:'Outflow:PaymentPlan',label:'Positive plan',amount:5},
+  {date:'2026-12-08T00:00:00Z',kind:'toString',label:'Prototype key',amount:5},
+];
+const regressionPeriods = [
+  {period:'2026-12-01T00:00:00Z',requiredOutflow:10,availableOnDate:10,shortfall:0,items:regressionEvents},
+  {period:'2027-01-01T00:00:00Z',requiredOutflow:10,availableOnDate:9.99,shortfall:0.01,items:[]},
+  {period:'2027-02-01T00:00:00Z',availableOnDate:10,shortfall:0,items:[]},
+  {period:'2027-03-01T00:00:00Z',requiredOutflow:10,availableOnDate:10,shortfall:1,items:[]},
+  {period:'2027-04-01T00:00:00Z',requiredOutflow:10,availableOnDate:9.99,shortfall:0,items:[]},
+];
 page.on('pageerror', error => errors.push(error.message));
 await context.route(`${apiOrigin}/api/**`, async route => {
   const request = route.request(), url = new URL(request.url()), path = url.pathname.slice(4);
@@ -26,18 +42,17 @@ await context.route(`${apiOrigin}/api/**`, async route => {
   const send = (data, status=200) => route.fulfill({ status, contentType:'application/json', body:JSON.stringify(data) });
   if (mode === 'forbidden') return send({}, 403);
   if (mode === 'error') return send({ message:'Admin fixture unavailable' }, 503);
+  if (mode === 'regression') {
+    if (path === '/admin/finance/forecast') return send({superUserBalance:0,periods:regressionPeriods});
+    const month = /^\/admin\/finance\/period\/(\d{4}-\d{2})$/.exec(path)?.[1];
+    if (month) return send(regressionPeriods.find(period => period.period.startsWith(month)) ?? {});
+  }
   if (mode === 'empty') {
     if (path === '/admin/stats') return send({investors:0,totalInvestments:0,totalProperties:0,totalRentalIncome:0,pendingWithdrawals:0,pendingKyc:0});
     if (path === '/admin/stats/logs') return send({total:0,page:1,pageSize:20,items:[]});
     if (path === '/admin/finance/forecast') return send({superUserBalance:0,periods:[]});
     if (path.startsWith('/admin/finance/period/')) return send({period:'2026-12-01T00:00:00Z',requiredOutflow:0,availableOnDate:0,shortfall:0,items:[]});
     return send([]);
-  }
-  if (mode === 'invalid') {
-    if (path === '/admin/finance/forecast') return send({superUserBalance:null,periods:[
-      {period:'2026-12-01T00:00:00Z',requiredOutflow:null,availableOnDate:5000,shortfall:0,items:[{date:'invalid',kind:null,label:'Unknown value',amount:null}]}
-    ]});
-    if (path === '/admin/finance/period/2026-12') return send({period:'2026-12-01T00:00:00Z',requiredOutflow:null,availableOnDate:5000,shortfall:0,items:[{date:'invalid',kind:null,label:'Unknown value',amount:null}]});
   }
   if (path.startsWith('/kyc/user/')) return send([]);
   if (path === '/admin/stats') return send({investors:12,totalInvestments:125000,totalProperties:4,totalRentalIncome:8200,pendingWithdrawals:2,pendingKyc:3});
@@ -113,12 +128,38 @@ try {
   assert.ok(calls.some(call=>call.path==='/admin/finance/forecast'&&call.method==='GET'));
   assert.ok(calls.some(call=>call.path==='/admin/finance/period/2026-12'&&call.method==='GET'));
 
-  mode='invalid'; await page.goto(base+'/admin/finance'); await waitLoaded();
-  await page.locator('.admin-finance-status[data-status="unknown"]').filter({hasText:russian?'Покрытие не подтверждено':'Coverage not confirmed'}).waitFor();
-  assert.equal(await page.locator('.admin-finance-status[data-status="covered"]').count(),0,'missing values must not be described as covered');
-  await page.goto(base+'/admin/finance/2026-12'); await waitLoaded();
-  await page.locator('.admin-metrics').getByText(russian?'Покрытие не подтверждено':'Coverage not confirmed',{exact:true}).waitFor();
-  await page.locator('.admin-finance-event').filter({hasText:'Unknown value'}).getByText(russian?'Тип не определён':'Type unknown',{exact:true}).waitFor();
+  mode='regression'; await page.goto(base+'/admin/finance'); await waitLoaded();
+  const forecastStates = await page.locator('.admin-finance-status[data-status]').evaluateAll(nodes => nodes.map(node => node.getAttribute('data-status')));
+  assert.deepEqual(forecastStates,['covered','shortfall','unknown','unknown','unknown'], 'forecast must validate exact coverage and reject missing, contradictory, and one-cent mismatch values');
+  await page.locator('.admin-finance-period').first().locator('summary').click();
+  const expectedEventRows = [
+    ['Payment plan',russian?'Отток':'Outflow','admin-finance-negative'],
+    ['Rent event',russian?'Поступление':'Inflow','admin-finance-positive'],
+    ['Unknown positive',russian?'Тип не определён':'Type unknown',null],
+    ['Missing kind',russian?'Тип не определён':'Type unknown',null],
+    ['Negative rent',russian?'Тип не определён':'Type unknown',null],
+    ['Positive plan',russian?'Тип не определён':'Type unknown',null],
+    ['Prototype key',russian?'Тип не определён':'Type unknown',null],
+  ];
+  const assertEventDirections = async scope => {
+    for (const [label,direction,amountClass] of expectedEventRows) {
+      const row = scope.locator('.admin-finance-event').filter({hasText:label});
+      await row.getByText(direction,{exact:true}).waitFor();
+      assert.equal(await row.locator('strong').last().getAttribute('class'),amountClass,`${label} must have a neutral/contract-consistent amount style`);
+    }
+  };
+  await assertEventDirections(page.locator('.admin-finance-period').first());
+  const monthCases = [
+    ['2026-12','covered'],['2027-01','shortfall'],['2027-02','unknown'],['2027-03','unknown'],['2027-04','unknown'],
+  ];
+  for (const [month,state] of monthCases) {
+    await page.goto(`${base}/admin/finance/${month}`); await waitLoaded();
+    const metrics = await page.locator('.admin-metrics').innerText();
+    if (state === 'covered') assert.ok(metrics.includes(russian?'Покрытие есть':'Covered'));
+    else if (state === 'shortfall') assert.match(metrics,/0[.,]01/,'one-cent deficit must be shown in month detail');
+    else assert.ok(metrics.includes(russian?'Покрытие не подтверждено':'Coverage not confirmed'));
+    if (month === '2026-12') await assertEventDirections(page);
+  }
 
   mode='error'; await page.goto(base+'/admin/investments'); await page.getByText('Admin fixture unavailable',{exact:true}).waitFor();
   mode='normal'; await page.getByRole('button',{name:'Try again'}).click(); await page.getByText('investment-1',{exact:true}).waitFor();

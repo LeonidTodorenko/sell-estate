@@ -19,18 +19,25 @@ try {
     await page.addInitScript(({ actor, token, demo }) => localStorage.setItem('ownersclub.web.session.v1', JSON.stringify({
       accessToken: token, user: { id: actor }, isDemo: demo,
     })), { actor, token: auth.split(' ')[1], demo: everywhere });
-    const replies = [];
+    const replies = [], asks = [], deletes = [];
     const reads = new Map();
     await page.route('**/*', async route => {
       const request = route.request();
       const url = new URL(request.url());
       if (url.origin === origin && !url.pathname.startsWith('/api/')) return route.continue();
       if (url.pathname === '/api/assistant/ask' && request.method() === 'POST') {
+        asks.push(request.postDataJSON());
         const response = await route.fetch({ url: new URL(url.pathname, backend).href, headers: {
           authorization: auth, 'content-type': 'application/json',
         } });
         assert.equal(response.status(), 200);
         replies.push(await response.json());
+        return route.fulfill({ response });
+      }
+      if (/^\/api\/assistant\/conversations\/[^/]+$/.test(url.pathname) && request.method() === 'DELETE') {
+        const response = await route.fetch({ url: new URL(url.pathname, backend).href, headers: { authorization: auth } });
+        assert.equal(response.status(), 204, 'New Chat must delete the current conversation with HTTP 204');
+        deletes.push({ conversationId:url.pathname.split('/').at(-1), status:response.status() });
         return route.fulfill({ response });
       }
       if (everywhere && request.method() === 'GET') {
@@ -67,12 +74,34 @@ try {
     const answer = log.locator('.assistant-turn').last();
     await answer.getByText('4 shares · Upfront cost').waitFor();
     assert.equal(replies[1].forecast.horizon, 7);
+    assert.equal(asks[1].conversationId,replies[0].conversationId,'follow-up must stay in the same conversation');
     assert.equal(await answer.getByRole('button', { name: '7 years', exact: true }).getAttribute('aria-pressed'), 'true');
     assert.equal(await log.locator('.assistant-turn').first().getByRole('button', { name: '5 years', exact: true }).getAttribute('aria-pressed'), 'true');
     await answer.getByRole('button', { name: '3 years', exact: true }).click();
     assert.equal(await answer.getByRole('button', { name: '3 years', exact: true }).getAttribute('aria-pressed'), 'true');
     await answer.getByRole('button', { name: '7 years', exact: true }).click();
     assert.equal(replies.length, 2);
+    await page.getByRole('button',{name:'New Chat',exact:true}).click();
+    await page.waitForFunction(() => document.querySelectorAll('.assistant-turn').length === 0 &&
+      document.querySelector('input[aria-label="Ask about OwnersClub"]')?.value === '');
+    assert.equal(deletes.length,1);
+    assert.equal(deletes[0].conversationId,replies[1].conversationId);
+    assert.equal(deletes[0].status,204);
+    assert.equal(await log.locator('.assistant-turn').count(),0,'New Chat must clear the old turns');
+    assert.equal(await input.inputValue(),'','New Chat must clear the composer');
+    await input.fill('What is my wallet balance?');
+    await page.getByRole('button',{name:'Send',exact:true}).click();
+    const freshTurn = log.locator('.assistant-turn').last();
+    await freshTurn.locator('.assistant-answer').waitFor();
+    assert.equal(asks.length,3);
+    assert.equal(asks[2].text,'What is my wallet balance?');
+    assert.equal(asks[2].conversationId,undefined,'new chat must omit the previous conversation id');
+    assert.equal(asks[2].propertyId,undefined,'new chat must not carry the prior property');
+    assert.doesNotMatch(asks[2].text,/Marina Rental Residence|\b(?:2|4) shares\b|\b(?:5|7) years\b/i);
+    assert.ok(replies[2].conversationId && replies[2].conversationId !== replies[1].conversationId,'fresh ask must get a new conversation id');
+    assert.ok(!replies[2].forecast,'fresh account question must not reuse the previous investment scenario');
+    assert.equal(await log.locator('.assistant-turn').count(),1);
+    assert.doesNotMatch(await freshTurn.innerText(),/Marina Rental Residence|\b4 shares\b|\b7 years\b/i);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
     assert.deepEqual(errors, []);
     if (process.env.FORECAST_SCREENSHOTS) {
