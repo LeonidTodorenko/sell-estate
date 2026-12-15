@@ -7,7 +7,8 @@ COPY . .
 RUN dotnet publish RealEstateInvestment/RealEstateInvestment.csproj -c Release -o out
 
 # Финальный образ: только рантайм
-FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS runtime
+# При security update сверить advisory .NET 8, обновить тег и повторить publish и тесты.
+FROM mcr.microsoft.com/dotnet/aspnet:8.0.34 AS runtime
 WORKDIR /app
 COPY --from=build /app/out .
 
