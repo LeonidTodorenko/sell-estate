@@ -48,15 +48,6 @@ public sealed class AssistantController(AppDbContext db, AssistantKnowledge know
         return new InvestmentAnswer("These scenarios use your assumptions and the saved property valuation. Prices can fall and payouts are uncertain.", chart);
     }
 
-    [HttpGet("property-insights/{propertyId:guid}")]
-    public async Task<IActionResult> PropertyInsights(Guid propertyId, CancellationToken ct)
-    {
-        if (await FinancialActor.ValidateAsync(User, db, ct) is { } denied) return denied;
-        if (!await db.Properties.ExcludeTechnicalFixtures().AnyAsync(p => p.Id == propertyId && p.Status != "declined", ct)) return NotFound();
-        var conversation = new AssistantLanguageSession.Conversation();
-        return Ok(await ScenarioConversation.ReadAsync(db, "Show forecast", conversation, ct, User.IsDemo(), propertyId));
-    }
-
     [HttpGet("portfolio-insights")]
     public async Task<IActionResult> PortfolioInsights(CancellationToken ct)
     {

@@ -1,5 +1,5 @@
 export const horizons = [1, 3, 5, 10] as const;
-export type Horizon = typeof horizons[number];
+export type Horizon = number;
 
 export const missingLabels: Record<string, string> = {
   recordedPropertyPrice: 'Saved property valuation',
@@ -57,7 +57,8 @@ export const initialInputs = {
 };
 export type Inputs = typeof initialInputs;
 
-export function forecastRequest(inputs: Inputs, totalShares: number) {
+export function forecastRequest(inputs: Inputs, totalShares: number, horizon = 5) {
+  if (!Number.isInteger(horizon) || horizon < 1 || horizon > 10) return { error: 'Choose a horizon from 1 to 10 years.' };
   const read = (value: string) => value.trim() === '' ? NaN : Number(value);
   const shares = read(inputs.shares);
   const negative = read(inputs.negative);
@@ -76,7 +77,7 @@ export function forecastRequest(inputs: Inputs, totalShares: number) {
     return { error: 'Enter monthly expenses from $0 to $1 quadrillion, or leave them blank.' };
   if (inputs.startDate && !validDate(inputs.startDate))
     return { error: 'Enter a valid rental start date.' };
-  return { body: { shares, growth: { negative, base, optimistic }, horizons: [...horizons],
+  return { body: { shares, growth: { negative, base, optimistic }, horizons: [...new Set([...horizons, horizon])].sort((a, b) => a - b),
     rent: { startDate: inputs.startDate || null, feePercent, monthlyPropertyExpenses } } };
 }
 

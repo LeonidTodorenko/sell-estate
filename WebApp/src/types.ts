@@ -2,6 +2,7 @@
 export interface Property {
   id: string; title: string; location: string; latitude?: number; longitude?: number; price: number; totalShares: number;
   availableShares: number; listingType: string; status: string;
+  realPrice?: number | null; monthlyRentalIncome?: number;
   imageBase64?: string | null; about?: string | null; expectedYieldText?: string | null;
   expectedCompletionDate?: string | null; plannedSaleDate?: string | null;
   presentationPdfUrl?: string | null; presentationPdfName?: string | null;

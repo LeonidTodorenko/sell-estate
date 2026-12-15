@@ -11,6 +11,14 @@ test('forecast inputs preserve negative base growth and separate zero expenses f
   });
 });
 
+test('custom horizons are requested and validated', () => {
+  const request = forecastRequest(initialInputs, 100, 7);
+  assert.deepEqual(request.body.horizons, [1, 3, 5, 7, 10]);
+  assert.ok(isForecast(forecastFixture(request.body), propertyId, 1, request.body.horizons));
+  assert.ok(forecastRequest(initialInputs, 100, 11).error);
+  assert.ok(forecastRequest(initialInputs, 100, 1.5).error);
+});
+
 test('all growth scenarios can show losses', () => {
   const result = forecastRequest({ ...initialInputs, negative: '-20', base: '-8', optimistic: '-3' }, 100);
   assert.deepEqual(result.body.growth, { negative: -20, base: -8, optimistic: -3 });

@@ -38,7 +38,7 @@ const PropertyFormScreen = ({ route, navigation }: Props) => {
   
   const [monthlyRentalIncome, setMonthlyRentalIncome] = useState(existing?.monthlyRentalIncome?.toString() || '');
  
-  const [realPrice, setRealPrice] = useState(existing?.realPrice?.toString() || '');
+  const [realPrice, setRealPrice] = useState(existing?.realPrice != null && existing.realPrice > 0 ? existing.realPrice.toString() : '');
 
   const [listingType, setListingType] = useState(existing?.listingType || 'sale');
   const [buybackPricePerShare, setBuybackPricePerShare] = useState(existing?.buybackPricePerShare?.toString() || '');
@@ -94,7 +94,7 @@ const [uploadingPdf, setUploadingPdf] = useState(false);
     setLastPayoutDate(existing?.lastPayoutDate ? new Date(existing.lastPayoutDate) : new Date());
     //setLastPayoutDate(existing?.lastPayoutDate?.split('T')[0] || '');
     setMonthlyRentalIncome(existing?.monthlyRentalIncome?.toString() || '');
-    setRealPrice(existing?.realPrice?.toString() || '');
+    setRealPrice(existing?.realPrice != null && existing.realPrice > 0 ? existing.realPrice.toString() : '');
     setListingType(existing?.listingType || 'sale');
     setBuybackPricePerShare(existing?.buybackPricePerShare?.toString() || '');
     setLatitude(existing?.latitude?.toString() || '');
@@ -345,7 +345,11 @@ longitude: longitude.trim() ? parseFloat(longitude) : 0,
     if (existing?.id) {
       payload.totalShares = parseInt(totalShares, 10);
       payload.availableShares = parseInt(availableShares, 10);
-      payload.realPrice = parseFloat(realPrice) || parseFloat(price);
+      if (realPrice.trim() && !(Number.isFinite(Number(realPrice)) && Number(realPrice) > 0)) {
+        Alert.alert('Validation', 'Enter a positive real price or leave it unknown.');
+        return;
+      }
+      payload.realPrice = realPrice.trim() ? Number(realPrice) : existing.realPrice === 0 ? 0 : null;
     }
 
     try {

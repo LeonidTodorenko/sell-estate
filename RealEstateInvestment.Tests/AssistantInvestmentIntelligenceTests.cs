@@ -213,6 +213,120 @@ public sealed class AssistantInvestmentIntelligenceTests
         Assert.Equal(1, demo.GetProperty("propertyCount").GetInt32());
     }
 
+    [Fact]
+    public async Task PropertyInsightsAllowCurrentAdminButNotImpersonationOrDemoAdmin()
+    {
+        using var host = new AssistantTestHost();
+        var property = Seed(host, "Marina Rental Residence");
+        var approval = new ForecastRateApproval(new(-10, 6, 10), "Fixture assumptions", DateOnly.FromDateTime(DateTime.UtcNow));
+        host.Login(host.Admin, role: "admin");
+        Assert.Equal(HttpStatusCode.NoContent, (await host.Client.PutAsJsonAsync($"/api/admin/forecast-rates?propertyId={property}", approval)).StatusCode);
+        var path = $"/api/assistant/property-insights/{property}";
+        var admin = await host.Client.GetFromJsonAsync<AssistantAnswer>(path);
+        Assert.NotNull(admin!.Forecast);
+        host.Login(host.Actor);
+        var investor = await host.Client.GetFromJsonAsync<AssistantAnswer>(path);
+        Assert.Equal(JsonSerializer.Serialize(admin.Forecast.Data), JsonSerializer.Serialize(investor!.Forecast!.Data));
+        host.Login(host.Actor, role: "admin");
+        Assert.Equal(HttpStatusCode.Forbidden, (await host.Client.GetAsync(path)).StatusCode);
+        host.Login(host.Demo, demo: true, role: "admin");
+        Assert.Equal(HttpStatusCode.Forbidden, (await host.Client.GetAsync(path)).StatusCode);
+        host.Login(host.Demo, demo: true);
+        Assert.True((await host.Client.GetFromJsonAsync<AssistantAnswer>(path))!.Forecast!.Demo);
+        host.WithDb(db => { db.Users.Single(u => u.Id == host.Admin).IsBlocked = true; db.SaveChanges(); });
+        host.Login(host.Admin, role: "admin");
+        Assert.Equal(HttpStatusCode.Forbidden, (await host.Client.GetAsync(path)).StatusCode);
+    }
+
+    [Theory]
+    [InlineData(0, false, false, false)]
+    [InlineData(100, false, false, false)]
+    [InlineData(3500, false, false, false)]
+    [InlineData(1000, true, false, false)]
+    [InlineData(1000, true, true, false)]
+    [InlineData(1000, true, false, true)]
+    public async Task RecommendationsRespectWalletAvailabilityAndHoldings(int balance, bool held, bool diversified, bool pending)
+    {
+        using var host = new AssistantTestHost();
+        var second = Seed(host, "Marina Rental Residence");
+        host.WithDb(db =>
+        {
+            db.Users.Single(u => u.Id == host.Actor).WalletBalance = balance;
+            if (!held) db.Investments.RemoveRange(db.Investments.Where(i => i.UserId == host.Actor));
+            if (diversified) db.Investments.Add(new Investment { UserId = host.Actor, PropertyId = second, Shares = 10, InvestedAmount = 10000 });
+            if (pending) db.InvestmentApplications.Add(new InvestmentApplication { UserId = host.Actor, PropertyId = host.PropertyId, RequestedShares = 2, RequestedAmount = 2000, Status = "pending" });
+            db.Properties.Single(p => p.Id == second).Status = "sold";
+            db.Properties.Single(p => p.Id == host.PropertyId).AvailableShares = 2;
+            db.SaveChanges();
+        });
+        host.Login(host.Actor);
+        var answer = await Ask(host, "What can I buy with my current balance?");
+        if (balance < 1000) Assert.Contains("No eligible options", answer.Answer);
+        else
+        {
+            Assert.Contains("2 shares are available", answer.Answer);
+            Assert.Contains(balance == 3500 ? "At most 2 fit" : "At most 1 fit", answer.Answer);
+            if (held) Assert.Contains("Already held", answer.Answer);
+            if (diversified) Assert.Contains("concentration", answer.Answer);
+        }
+        host.WithDb(db => Assert.Equal((decimal)balance, db.Users.Single(u => u.Id == host.Actor).WalletBalance));
+    }
+
+    [Fact]
+    public async Task RecommendationsUseDemoCapacityAndExcludeClosedStages()
+    {
+        using var host = new AssistantTestHost();
+        var second = Seed(host, "Marina Rental Residence");
+        host.WithDb(db =>
+        {
+            db.Properties.Single(p => p.Id == host.PropertyId).AvailableShares = 0;
+            db.Properties.Single(p => p.Id == second).Status = "sold";
+            db.DemoUsers.Single(u => u.Id == host.Demo).WalletBalance = 1000;
+            db.SaveChanges();
+        });
+        host.Login(host.Actor);
+        Assert.Contains("No eligible options", (await Ask(host, "What can I buy with my current balance?")).Answer);
+        host.Login(host.Demo, demo: true);
+        Assert.Contains("90 shares are available", (await Ask(host, "What can I buy with my current balance?")).Answer);
+        host.WithDb(db =>
+        {
+            db.PaymentPlans.Single(p => p.PropertyId == host.PropertyId).EventDate = DateTime.UtcNow.AddDays(1);
+            db.SaveChanges();
+        });
+        Assert.Contains("No eligible options", (await Ask(host, "What can I buy with my current balance?")).Answer);
+    }
+
+    [Fact]
+    public async Task MarinaForecastUsesSavedValuationAndKeepsUnknownInputsNull()
+    {
+        using var host = new AssistantTestHost();
+        Seed(host, "Marina Rental Residence");
+        host.Login(host.Actor);
+        var date = new DateOnly(2026, 1, 1);
+        var request = new ForecastRequest(2, new(-10, 6, 10), date, [1, 3, 5, 7, 10], new(date, 10, 0));
+        var planner = await host.Client.PostAsJsonAsync($"/api/properties/{host.PropertyId}/investment-forecast", request);
+        planner.EnsureSuccessStatusCode();
+        var data = (await planner.Content.ReadFromJsonAsync<ForecastResponse>())!;
+        Assert.Equal(2000m, data.PrimaryPurchaseCost);
+        Assert.Equal(2382.03m, data.Scenarios.Single(s => s.Id == "base").Points.Single(p => p.Year == 3).PositionValue);
+        var year = data.RentalProjection.Points.Single(p => p.Year == 1);
+        Assert.Equal(240m, year.BeforeClubFee);
+        Assert.Equal(24m, year.AssumedClubFee);
+        Assert.Equal(216m, year.AfterClubFee);
+        var assistant = await host.Client.PostAsJsonAsync($"/api/assistant/investment-forecast/{host.PropertyId}", request);
+        assistant.EnsureSuccessStatusCode();
+        var answer = await assistant.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(JsonSerializer.Serialize(data), JsonSerializer.Serialize(answer.GetProperty("chart").Deserialize<ForecastResponse>(new JsonSerializerOptions(JsonSerializerDefaults.Web))));
+        host.WithDb(db => { db.Properties.Single(p => p.Id == host.PropertyId).RealPrice = null; db.SaveChanges(); });
+        var missing = await host.Client.PostAsJsonAsync($"/api/properties/{host.PropertyId}/investment-forecast", request with { Rent = null });
+        missing.EnsureSuccessStatusCode();
+        var partial = (await missing.Content.ReadFromJsonAsync<ForecastResponse>())!;
+        Assert.Null(partial.Scenarios[1].Points[1].PositionValue);
+        Assert.Null(partial.RentalProjection.Points[1].AfterClubFee);
+        Assert.Contains("recordedPropertyPrice", partial.MissingInputs);
+        Assert.Contains("rentStartDate", partial.MissingInputs);
+    }
+
     private static Guid Seed(AssistantTestHost host, string firstTitle = "Marina Residence")
     {
         var id = Guid.NewGuid();
@@ -230,6 +344,9 @@ public sealed class AssistantInvestmentIntelligenceTests
                 Id = id, Title = "Creek Residence", Location = "Fixture", TotalShares = 100,
                 Status = "available", Price = 90000, RealPrice = 80000, AvailableShares = 20
             });
+            db.PaymentPlans.AddRange(
+                new PaymentPlan { PropertyId = first.Id, Total = 100000, EventDate = DateTime.UtcNow.AddDays(-1), DueDate = DateTime.UtcNow.AddDays(1) },
+                new PaymentPlan { PropertyId = id, Total = 90000, EventDate = DateTime.UtcNow.AddDays(-1), DueDate = DateTime.UtcNow.AddDays(1) });
             db.Users.Single(user => user.Id == host.Admin).Role = "admin";
             db.SaveChanges();
         });

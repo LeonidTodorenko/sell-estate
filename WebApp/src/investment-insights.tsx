@@ -6,7 +6,7 @@ import { money } from './format';
 import { useResource } from './ui';
 import type { Session } from './types';
 
-export function PropertyInsights({ id, title }: { id: string; title: string }) {
+export function PropertyInsights({ id, title, admin = false }: { id: string; title: string; admin?: boolean }) {
   const result = useResource<{ forecast?: unknown; status?: string }>(`/assistant/property-insights/${encodeURIComponent(id)}`);
   const card = chatForecast(result.data?.forecast);
   const base = card?.data.scenarios.find(scenario => scenario.id === 'base')?.points.find(point => point.year === card.horizon);
@@ -17,11 +17,11 @@ export function PropertyInsights({ id, title }: { id: string; title: string }) {
     {result.data?.status === 'no_data' && <p>There are no current approved forecast rates for this property.</p>}
     {base?.positionValue != null && <p>Conditional base estimate for one share in {card?.horizon} years: <strong>{money(base.positionValue)}</strong>.</p>}
     {card && <details><summary>Approved one-share forecast</summary><ScenarioCard card={card}/></details>}
-    <nav className="actions" aria-label="Property insight actions">
+    {!admin && <nav className="actions" aria-label="Property insight actions">
       <Link to={`/assistant?${context}&action=analyse`}>Analyse with AI</Link>
       <Link to={`/assistant?${context}&action=compare`}>Compare</Link>
       <Link to={`/assistant?${context}&action=forecast`}>Show forecast</Link>
-    </nav>
+    </nav>}
   </section>;
 }
 

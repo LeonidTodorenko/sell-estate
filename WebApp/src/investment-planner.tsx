@@ -1,21 +1,41 @@
 import { AllocationChart } from './charts';
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { api, ApiError, requestAssistantForecast, requestInvestmentForecast } from './api';
 import { ForecastChart, ForecastTimeline, forecastMoney } from './forecast-chart';
 import { forecastRequest, horizons, initialInputs, isForecast, type Forecast, type Horizon, type Inputs } from './forecast-data';
+import { chatForecast } from './use-assistant';
 import './investment-planner.css';
 
 export function InvestmentPlanner({ propertyId, totalShares, assistant = false, isDemo = false }: {
   propertyId: string; totalShares: number; assistant?: boolean; isDemo?: boolean;
 }) {
   const title = useId();
-  const [inputs, setInputs] = useState(() => assistant ? { ...initialInputs, base: '', optimistic: '' } : initialInputs);
+  const [inputs, setInputs] = useState(() => ({ ...initialInputs, negative: '', base: '', optimistic: '' }));
   const [horizon, setHorizon] = useState<Horizon>(5);
   const [attempt, setAttempt] = useState(0);
-  const request = useMemo(() => forecastRequest(inputs, totalShares), [inputs, totalShares]);
+  const [rateSource, setRateSource] = useState<string>();
+  const ratesEdited = useRef(false);
+  useEffect(() => {
+    if (assistant) return;
+    const controller = new AbortController();
+    api<{ forecast?: unknown }>(`/assistant/property-insights/${encodeURIComponent(propertyId)}`, controller.signal)
+      .then(result => {
+        const card = chatForecast(result?.forecast);
+        if (controller.signal.aborted || ratesEdited.current || !card || card.data.propertyId.toLowerCase() !== propertyId.toLowerCase() ||
+            !['property', 'global'].includes(card.rateScope ?? '') || !card.source || !card.ratesAsOf) return;
+        const rate = (id: string) => card.data.scenarios.find(s => s.id === id)!.annualGrowthPercent.toString();
+        setInputs(previous => {
+          if (previous.negative !== '' || previous.base !== '' || previous.optimistic !== '') return previous;
+          return { ...previous, negative: rate('negative'), base: rate('base'), optimistic: rate('optimistic') };
+        });
+        setRateSource(`${card.source} · ${card.ratesAsOf}`);
+      }).catch(() => { /* Editable assumptions remain available if insights cannot be loaded. */ });
+    return () => controller.abort();
+  }, [assistant, propertyId]);
+  const request = useMemo(() => forecastRequest(inputs, totalShares, horizon), [inputs, totalShares, horizon]);
   const [result, setResult] = useState<{ key: string; data?: Forecast; answer?: string; error?: string }>();
   const body = request.body;
-  const key = JSON.stringify([propertyId, inputs, totalShares, attempt]);
+  const key = JSON.stringify([propertyId, inputs, totalShares, horizon, attempt]);
 
   useEffect(() => {
     if (!body) return;
@@ -28,7 +48,7 @@ export function InvestmentPlanner({ propertyId, totalShares, assistant = false, 
         if (assistant && (typeof answer !== 'string' || !answer.trim() || answer.length > 500))
           throw new Error('The server returned an unsupported answer.');
         if (controller.signal.aborted) return;
-        if (!isForecast(data, propertyId, body.shares)) throw new Error('The server returned an unsupported forecast.');
+        if (!isForecast(data, propertyId, body.shares, body.horizons)) throw new Error('The server returned an unsupported forecast.');
         setResult({ key, data, answer: typeof answer === 'string' ? answer : undefined });
       } catch (error) {
         if (controller.signal.aborted) return;
@@ -46,6 +66,10 @@ export function InvestmentPlanner({ propertyId, totalShares, assistant = false, 
     <label>{label}<input type={constraints.type ?? 'number'} value={inputs[name]} {...constraints}
       onChange={e => {
         const value = e.currentTarget.value;
+        if (['negative', 'base', 'optimistic'].includes(name)) {
+          ratesEdited.current = true;
+          setRateSource(undefined);
+        }
         setInputs(previous => ({ ...previous, [name]: value }));
         setAttempt(previous => previous + 1);
       }}/></label>;
@@ -61,10 +85,13 @@ export function InvestmentPlanner({ propertyId, totalShares, assistant = false, 
       {edit('shares', 'Shares to model', { min: 1, max: totalShares > 0 ? totalShares : 2147483647, step: 1 })}
       <div><span className="forecast-control-label">Time horizon</span><div className="chart-ranges" role="group" aria-label="Forecast horizon">
         {horizons.map(year => <button type="button" key={year} aria-pressed={horizon === year} onClick={() => setHorizon(year)}>{year} {year === 1 ? 'year' : 'years'}</button>)}
-      </div></div>
+      </div><label>Custom horizon (years)<select value={horizon} onChange={e => setHorizon(Number(e.target.value))}>
+        {Array.from({ length: 10 }, (_, i) => i + 1).map(year => <option key={year} value={year}>{year}</option>)}
+      </select></label></div>
     </div>
     <details className="chart-data forecast-assumptions" open={assistant || undefined}><summary>Risks &amp; assumptions</summary>
-      <p>Annual rates are illustrative. Enter them in ascending order. The stress rate must be below 0%. All three rates may be negative.</p>
+      <p>Annual rates are illustrative. Enter all three rates in ascending order, or use current approved assumptions when available. The stress rate must be below 0%. All three rates may be negative.</p>
+      {rateSource && <p className="muted">Approved assumptions · {rateSource}. You can enter your own rates.</p>}
       <div className="forecast-inputs">
         {edit('negative', 'Stress growth (%)', { min: -100, max: 0, step: 'any' })}
         {edit('base', 'Base growth (%)', { min: -100, max: 100, step: 'any' })}

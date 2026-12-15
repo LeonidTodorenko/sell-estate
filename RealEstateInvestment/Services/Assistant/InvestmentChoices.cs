@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using RealEstateInvestment.Data;
 using RealEstateInvestment.Helpers;
+using RealEstateInvestment.Models;
 using RealEstateInvestment.Services.Forecast;
 using System.Security.Claims;
 
@@ -71,6 +72,12 @@ internal static class InvestmentChoices
                 ? await db.DemoUsers.Where(x => x.Id == ownerId).Select(x => (decimal?)x.WalletBalance).SingleOrDefaultAsync(ct)
                 : await db.Users.Where(x => x.Id == ownerId).Select(x => (decimal?)x.WalletBalance).SingleOrDefaultAsync(ct);
             if (wallet is null) return Reply(L("Wallet data is unavailable.", "Данные кошелька недоступны."));
+            var available = selected.AvailableShares;
+            if (demoAccount)
+            {
+                var catalogProperty = await db.Properties.AsNoTracking().SingleAsync(p => p.Id == selected.Id, ct);
+                available = await InvestmentStages.DemoAvailableSharesAsync(db, catalogProperty);
+            }
             var perShare = selected.Price / selected.TotalShares;
             var cost = perShare * shares;
             var remaining = wallet.Value - cost;
@@ -85,12 +92,12 @@ internal static class InvestmentChoices
                 ? shares == 1 ? "долю" : shares is >= 2 and <= 4 ? "доли" : "долей"
                 : shares == 1 ? "share" : "shares";
             conversation.InvestmentChoice = previous with { PropertyId = selected.Id, Property = selected.Title, Shares = shares, PricePerShare = perShare };
-            return Reply(L($"Preliminary purchase model for {selected.Title}: {shares} {shareWord} at {Usd(perShare)} cost {Usd(cost)}; wallet remaining would be {Usd(remaining)}. Available shares: {selected.AvailableShares}. " +
+            return Reply(L($"Preliminary purchase model for {selected.Title}: {shares} {shareWord} at {Usd(perShare)} cost {Usd(cost)}; wallet remaining would be {Usd(remaining)}. Available shares: {available}. " +
                     (rent is null ? "Potential rent is unavailable because the property rental inputs are incomplete." : $"The configured monthly rental amount for these shares is {Usd(rent.Value)} before any investor-specific fee; that fee is unknown."),
                 $"Предварительный сценарий покупки {selected.Title}: {shares} {shareWord} по {Usd(perShare)} стоят {Usd(cost)}; после условной покупки на балансе осталось бы {Usd(remaining)}. Доступно долей: {selected.AvailableShares}. " +
                     (rent is null ? "Потенциальная аренда недоступна: исходные данные объекта неполны." : $"Настроенная месячная сумма аренды для этих долей — {Usd(rent.Value)} до индивидуальной комиссии инвестора; комиссия неизвестна.")) +
                 (remaining < 0 ? L(" The wallet balance would be insufficient.", " Средств на балансе не хватит.") : string.Empty) +
-                (shares > selected.AvailableShares ? L(" The requested share count exceeds current availability.", " Запрошено больше долей, чем доступно сейчас.") : string.Empty) +
+                (shares > available ? L(" The requested share count exceeds current availability.", " Запрошено больше долей, чем доступно сейчас.") : string.Empty) +
                 (concentration is null || modeledConcentration is null
                     ? L(" Portfolio concentration cannot be calculated from the available position data.", "Концентрацию портфеля невозможно рассчитать по доступным данным позиций.")
                     : L($" Recorded invested-cost concentration in this property would change from {Percent(concentration.Value)} to {Percent(modeledConcentration.Value)}.",
@@ -115,9 +122,15 @@ internal static class InvestmentChoices
                 var stress = rates is null ? L("approved stress rate unknown", "утверждённая стрессовая ставка отсутствует")
                     : L($"conditional stress {rates.Rates.Negative}% per year ({rates.Source}, {rates.AsOf:yyyy-MM-dd})",
                         $"условный стресс {rates.Rates.Negative}% в год ({rates.Source}, {rates.AsOf:yyyy-MM-dd})");
+                var available = p.AvailableShares;
+                if (user.IsDemo())
+                {
+                    var catalogProperty = await db.Properties.AsNoTracking().SingleAsync(x => x.Id == p.Id, ct);
+                    available = await InvestmentStages.DemoAvailableSharesAsync(db, catalogProperty);
+                }
                 var valuation = p.TotalShares > 0 && p.RealPrice > 0 ? Usd(p.RealPrice.Value / p.TotalShares) : L("unknown", "неизвестна");
-                lines.Add(L($"{p.Title}: offer {price} per share, saved value {valuation} per share, {p.AvailableShares} available, {stress}.",
-                    $"{p.Title}: цена доли {price}, сохранённая оценка доли {valuation}, доступно долей {p.AvailableShares}, {stress}."));
+                lines.Add(L($"{p.Title}: offer {price} per share, saved value {valuation} per share, {available} available, {stress}.",
+                    $"{p.Title}: цена доли {price}, сохранённая оценка доли {valuation}, доступно долей {available}, {stress}."));
             }
             return Reply(string.Join("\n", lines) + "\n" + L("Prices can fall. Availability may change.", "Стоимость может снизиться. Наличие долей может измениться."));
         }
@@ -151,9 +164,21 @@ internal static class InvestmentChoices
         var currentInvested = investedByProperty.Values.Sum();
 
         var limit = Math.Min(budget, balance.Value);
-        var candidates = properties.Where(p => p.Status == "available" && p.AvailableShares > 0 &&
+        // Match the workflow's open-stage requirement and use sandbox capacity for demo accounts.
+        var now = DateTime.UtcNow;
+        var openIds = (await db.Properties.ExcludeTechnicalFixtures().AsNoTracking()
+            .Where(p => p.Status == "available" && p.TotalShares > 0 && p.Price > 0 &&
+                p.PaymentPlans!.Any(plan => plan.EventDate <= now))
+            .Select(p => p.Id).ToListAsync(ct)).ToHashSet();
+        var availableById = properties.Where(p => openIds.Contains(p.Id)).ToDictionary(p => p.Id, p => p.AvailableShares);
+        if (demo)
+        {
+            var catalog = await db.Properties.AsNoTracking().Where(p => openIds.Contains(p.Id)).ToListAsync(ct);
+            foreach (var p in catalog) availableById[p.Id] = await InvestmentStages.DemoAvailableSharesAsync(db, p);
+        }
+        var candidates = properties.Where(p => availableById.GetValueOrDefault(p.Id) > 0 &&
                 p.TotalShares > 0 && p.Price > 0)
-            .Select(p => new { p.Id, p.Title, p.AvailableShares, p.TotalShares, p.Price, p.MonthlyRentalIncome, Cost = p.Price / p.TotalShares })
+            .Select(p => new { p.Id, p.Title, AvailableShares = availableById[p.Id], p.TotalShares, p.Price, p.MonthlyRentalIncome, Cost = p.Price / p.TotalShares })
             .Where(p => p.Cost <= limit).OrderBy(p => holdings.Contains(p.Id)).ThenBy(p => p.Cost).ThenBy(p => p.Id).Take(3).ToArray();
         var suggestions = new List<string>();
         conversation.InvestmentChoice = candidates.Length == 0 ? null : new(candidates[0].Id, candidates[0].Title, 1, candidates[0].Cost);
