@@ -6,6 +6,7 @@ import api from '../api';
 import BlueButton from '../components/BlueButton';
 import theme from '../constants/theme';
 import { LineChart } from 'react-native-chart-kit';
+import AssetAllocation from '../components/AssetAllocation';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'AdminFinanceMonth'>;
 
@@ -47,6 +48,18 @@ export default function AdminFinanceMonthScreen({ route }: Props) {
   }, [ym]);
 
   useEffect(() => { load(); }, [load]);
+
+  const allocation = useMemo(() => {
+    if (!Array.isArray(data?.items) || data.items.some(item => !Number.isFinite(item.amount))) return null;
+    const inflows = new Map<string, number>();
+    const outflows = new Map<string, number>();
+    for (const item of data.items) {
+      const group = item.amount >= 0 ? inflows : outflows;
+      group.set(item.kind, (group.get(item.kind) ?? 0) + Math.abs(item.amount));
+    }
+    const rows = (group: Map<string, number>) => Array.from(group, ([label, value]) => ({ label, value }));
+    return { inflows: rows(inflows), outflows: rows(outflows) };
+  }, [data]);
 
   // === подготовка данных для графика ===
   const chart = useMemo(() => {
@@ -157,6 +170,10 @@ export default function AdminFinanceMonthScreen({ route }: Props) {
         )}
       </View>
 
+      {allocation && <>
+        <AssetAllocation title="Forecast inflows" description="Estimated receipts by type for this month, in USD." items={allocation.inflows}/>
+        <AssetAllocation title="Forecast obligations" description="Estimated outflows by type, shown as amounts payable in USD." items={allocation.outflows}/>
+      </>}
       {/* === Линейный график === */}
       {!!chart && (
         <View style={styles.chartCard}>

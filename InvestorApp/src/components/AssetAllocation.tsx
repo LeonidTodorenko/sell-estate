@@ -1,63 +1,81 @@
-import React, { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
-import Svg, { Circle } from 'react-native-svg';
+import React, { useEffect, useRef, useState } from 'react';
+import { Animated, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import Svg, { Circle, Path } from 'react-native-svg';
 import theme from '../constants/theme';
 
-type Amount = { id?: string; label: string; value: number };
-const itemKey = (row: Amount) => row.id ?? row.label;
-const colors = ['#087a4e', '#3c91a0', '#a66b2b', '#7b6ab1'];
-const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
-const percent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1 });
+export type AllocationAmount = { id?: string; label: string; value: number };
+const colors = ['#087a4e', '#3c91a0', '#a66b2b', '#7b6ab1', '#4979b2', '#a34c62'];
+const keyOf = (row: AllocationAmount) => row.id ?? row.label;
+
+export function prepareAllocation(items: AllocationAmount[]) {
+  const valid = items.every(row => Number.isFinite(row.value));
+  const positive = valid ? items.filter(row => row.value > 0)
+    .sort((a, b) => b.value - a.value || a.label.localeCompare(b.label)) : [];
+  const total = positive.reduce((sum, row) => sum + row.value, 0);
+  return { positive, total: Number.isFinite(total) ? total : 0,
+    negative: valid ? items.filter(row => row.value < 0) : [], valid: valid && Number.isFinite(total) };
+}
+
+function arc(start: number, end: number) {
+  const point = (angle: number) => [60 + 46 * Math.cos(angle), 60 + 46 * Math.sin(angle)];
+  const a = point(start), b = point(end);
+  return `M ${a[0]} ${a[1]} A 46 46 0 ${end - start > Math.PI ? 1 : 0} 1 ${b[0]} ${b[1]}`;
+}
 
 export default function AssetAllocation({ title, items, description, russian = false }: {
-  title: string;
-  items: Amount[];
-  description: string;
-  russian?: boolean;
+  title: string; items: AllocationAmount[]; description: string; russian?: boolean;
 }) {
   const [selection, setSelection] = useState<string>();
-  const rows = items.filter(row => Number.isFinite(row.value) && row.value > 0)
-    .sort((a, b) => b.value - a.value || a.label.localeCompare(b.label));
-  const negative = items.filter(row => Number.isFinite(row.value) && row.value < 0);
-  const total = rows.reduce((sum, row) => sum + row.value, 0);
-  const selected = rows.find(row => itemKey(row) === selection);
-  const circumference = 2 * Math.PI * 46;
-  let offset = 0;
-
+  const opacity = useRef(new Animated.Value(0)).current;
+  const { width } = useWindowDimensions();
+  const { positive: rows, total, negative, valid } = prepareAllocation(items);
+  const selected = rows.find(row => keyOf(row) === selection);
+  const money = new Intl.NumberFormat(russian ? 'ru-RU' : 'en-US', { style: 'currency', currency: 'USD' });
+  const percent = new Intl.NumberFormat(russian ? 'ru-RU' : 'en-US', { style: 'percent', maximumFractionDigits: 1 });
+  const size = Math.min(176, Math.max(100, width - 64));
+  useEffect(() => {
+    const animation = Animated.timing(opacity, { toValue: 1, duration: 300, useNativeDriver: true });
+    animation.start();
+    return () => animation.stop();
+  }, [opacity]);
+  let angle = -Math.PI / 2;
+  const select = (key: string) => setSelection(previous => previous === key ? undefined : key);
+  const share = (value: number) => value / total < 0.0005 ? (russian ? '< 0,1 %' : '< 0.1%') : percent.format(value / total);
   return <View style={styles.card}>
     <Text accessibilityRole="header" style={styles.title}>{title}</Text>
     <Text style={styles.text}>{description}</Text>
-    {rows.length > 0 ? <>
-      <View style={styles.visual}>
-        <Svg width={176} height={176} viewBox="0 0 120 120" accessible={false}>
+    {valid && total > 0 ? <>
+      <Animated.View style={[styles.visual, { width: size, height: size, opacity }]}>
+        <Svg width={size} height={size} viewBox="0 0 120 120" accessible={false}>
           {rows.map((row, index) => {
-            const length = row.value / total * circumference;
-            const start = offset;
-            offset += length;
-            return <Circle key={itemKey(row)} cx={60} cy={60} r={46} fill="none"
-              stroke={colors[index % colors.length]} strokeWidth={row === selected ? 22 : 18}
-              strokeDasharray={[length, circumference - length]} strokeDashoffset={-start}
-              rotation={-90} originX={60} originY={60} onPress={() => setSelection(itemKey(row))}/>;
+            const start = angle;
+            angle += row.value / total * Math.PI * 2;
+            const props = { fill: 'none', stroke: colors[index % colors.length],
+              strokeWidth: row === selected ? 22 : 18, onPress: () => select(keyOf(row)) };
+            return rows.length === 1
+              ? <Circle key={keyOf(row)} cx={60} cy={60} r={46} {...props}/>
+              : <Path key={keyOf(row)} d={arc(start, angle)} {...props}/>;
           })}
         </Svg>
         <View pointerEvents="none" style={styles.selection} accessibilityLiveRegion="polite">
-          <Text style={styles.center}>{selected?.label ?? (russian ? 'Положительный итог' : 'Positive total')}</Text>
-          <Text style={styles.center}>{money.format(selected?.value ?? total)}</Text>
-          {selected && <Text style={styles.center}>{percent.format(selected.value / total)}</Text>}
+          <Text numberOfLines={2} style={styles.center}>{selected?.label ?? (russian ? 'Итого' : 'Total')}</Text>
+          <Text adjustsFontSizeToFit numberOfLines={1} style={styles.center}>{money.format(selected?.value ?? total)}</Text>
+          {selected && <Text style={styles.center}>{share(selected.value)}</Text>}
         </View>
-      </View>
-      {rows.map((row, index) => <Pressable key={itemKey(row)}
+      </Animated.View>
+      {negative.length > 0 && <Text style={styles.text}>{russian ? 'Итог диаграммы включает только положительные суммы.' : 'Chart total includes positive amounts only.'}</Text>}
+      {rows.map((row, index) => <Pressable key={keyOf(row)}
         accessibilityRole="button" accessibilityState={{ selected: row === selected }}
-        style={[styles.row, row === selected && styles.active]}
-        onPress={() => setSelection(itemKey(row))}>
+        accessibilityLabel={`${row.label}, ${money.format(row.value)}, ${share(row.value)}`}
+        style={[styles.row, row === selected && styles.active]} onPress={() => select(keyOf(row))}>
         <View style={[styles.dot, { backgroundColor: colors[index % colors.length] }]}/>
         <Text style={styles.label}>{row.label}</Text>
-        <Text style={styles.text}>{money.format(row.value)} ({percent.format(row.value / total)})</Text>
+        <Text style={styles.text}>{money.format(row.value)} ({share(row.value)})</Text>
       </Pressable>)}
-    </> : <Text style={styles.text}>No positive amounts available</Text>}
+    </> : <Text style={styles.text}>{russian ? 'Нет данных для диаграммы' : 'Chart data unavailable'}</Text>}
     {negative.length > 0 && <>
-      <Text accessibilityRole="header" style={styles.title}>{russian ? "Отрицательные суммы" : "Negative amounts"}</Text>
-      {negative.map(row => <View key={itemKey(row)} style={styles.row}>
+      <Text accessibilityRole="header" style={styles.title}>{russian ? 'Отрицательные суммы' : 'Negative amounts'}</Text>
+      {negative.map(row => <View key={keyOf(row)} style={styles.row}>
         <Text style={styles.label}>{row.label}</Text><Text style={styles.text}>{money.format(row.value)}</Text>
       </View>)}
     </>}
@@ -69,7 +87,7 @@ const styles = StyleSheet.create({
   title: { color: theme.colors.text, fontWeight: '700', fontSize: 16 },
   text: { color: theme.colors.textSecondary, flexShrink: 1 },
   visual: { alignSelf: 'center', alignItems: 'center', justifyContent: 'center' },
-  selection: { position: 'absolute', width: 88, gap: 2 },
+  selection: { position: 'absolute', width: '52%', gap: 2 },
   center: { color: theme.colors.text, fontSize: 11, textAlign: 'center' },
   row: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', minHeight: 44, gap: 8, paddingHorizontal: 8 },
   active: { backgroundColor: '#e7f4ed', borderRadius: 8 },

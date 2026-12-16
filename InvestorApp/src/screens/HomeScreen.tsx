@@ -410,7 +410,8 @@ async function fetchHomeData(): Promise<HomeData | null> {
   const a = assetsRes.data;
 
   const totals: Totals = {
-    allocationAvailable: [a.walletBalance, a.investmentValue, a.pendingApplicationsValue, a.marketValue].every(Number.isFinite),
+    allocationAvailable: [a.walletBalance, a.investmentValue, a.pendingApplicationsValue, a.marketValue, a.totalAssets].every(Number.isFinite) &&
+      Math.abs(a.walletBalance + a.investmentValue + a.pendingApplicationsValue + a.marketValue - a.totalAssets) < 0.01,
     walletBalance: a.walletBalance ?? 0,
     investmentValue: a.investmentValue ?? 0,
     pendingApplicationsValue: a.pendingApplicationsValue ?? 0,
@@ -962,14 +963,14 @@ const clubInfo = homeData?.clubInfo ?? null;
         onSeeAll={() => navigation.navigate('MyFinance')}
       />
 
-      {totals?.allocationAvailable && <AssetAllocation title="Asset structure"
+      {totals && <AssetAllocation title="Asset structure"
         description="Current values in USD. The wallet includes credited rental payouts."
-        items={[
+        items={totals.allocationAvailable ? [
           { label: 'Wallet', value: totals.walletBalance },
           { label: 'Investments', value: totals.investmentValue },
           { label: 'Pending applications', value: totals.pendingApplicationsValue },
           { label: 'Marketplace', value: totals.marketValue },
-        ]}/>}
+        ] : []}/>}
       <View style={styles.chartCard}>
   <View style={styles.chartTopRow}>
     <View>
