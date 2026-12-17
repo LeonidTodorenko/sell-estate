@@ -11,6 +11,46 @@ namespace RealEstateInvestment.Tests;
 public sealed class AssistantInvestmentIntelligenceTests
 {
     [Fact]
+    public async Task PlannerUsesApprovedRatesAndSeparatesDemoBalances()
+    {
+        using var host = new AssistantTestHost();
+        Seed(host);
+        host.Login(host.Actor);
+        var missing = await host.Client.PostAsJsonAsync($"/api/investment-planner/{host.PropertyId}", new { shares = 1, horizon = 3 });
+        missing.EnsureSuccessStatusCode();
+        Assert.Equal(JsonValueKind.Null, (await missing.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("forecast").ValueKind);
+        host.Login(host.Admin, role: "admin");
+        var approval = new ForecastRateApproval(new(-10, 2, 6), "Test committee", DateOnly.FromDateTime(DateTime.UtcNow));
+        Assert.Equal(HttpStatusCode.NoContent, (await host.Client.PutAsJsonAsync(
+            $"/api/admin/forecast-rates?propertyId={host.PropertyId}", approval)).StatusCode);
+        host.Login(host.Actor);
+        var request = new { shares = 2, horizon = 7 };
+        var normal = await host.Client.PostAsJsonAsync($"/api/investment-planner/{host.PropertyId}", request);
+        normal.EnsureSuccessStatusCode();
+        var result = await normal.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.False(result.GetProperty("demo").GetBoolean());
+        Assert.Equal(2000m, result.GetProperty("cost").GetDecimal());
+        Assert.Equal(1000m, result.GetProperty("additionalFunds").GetDecimal());
+        Assert.Contains(result.GetProperty("forecast").GetProperty("cashFlow").EnumerateArray(),
+            p => p.GetProperty("year").GetInt32() == 7);
+        var web = await host.Client.PostAsJsonAsync($"/api/properties/{host.PropertyId}/investment-forecast",
+            new ForecastRequest(2, approval.Rates, null, [1, 3, 5, 7, 10], null));
+        web.EnsureSuccessStatusCode();
+        var webForecast = (await web.Content.ReadFromJsonAsync<ForecastResponse>())!;
+        var mobileForecast = result.GetProperty("forecast").Deserialize<ForecastResponse>(
+            new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        Assert.Equal(JsonSerializer.Serialize(webForecast), JsonSerializer.Serialize(mobileForecast));
+        host.Login(host.Demo, demo: true);
+        var demo = await host.Client.PostAsJsonAsync($"/api/investment-planner/{host.PropertyId}", request);
+        demo.EnsureSuccessStatusCode();
+        Assert.True((await demo.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("demo").GetBoolean());
+        Assert.Equal(HttpStatusCode.BadRequest, (await host.Client.PostAsJsonAsync(
+            $"/api/investment-planner/{host.PropertyId}", new { shares = 0, horizon = 11 })).StatusCode);
+        var flows = await host.Client.GetFromJsonAsync<JsonElement>("/api/personal-cash-flow");
+        Assert.True(flows.GetProperty("demo").GetBoolean());
+    }
+
+    [Fact]
     public async Task ExtendedInvestmentForecastRecognizesMarinaRentalResidenceAndReturnsServerChart()
     {
         using var host = new AssistantTestHost();

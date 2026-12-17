@@ -1,0 +1,61 @@
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using RealEstateInvestment.Data;
+using RealEstateInvestment.Helpers;
+using RealEstateInvestment.Services.Assistant;
+using RealEstateInvestment.Services.Forecast;
+
+namespace RealEstateInvestment.Controllers;
+
+[ApiController]
+[Authorize]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+[Route("api/investment-planner")]
+public sealed class InvestmentPlannerController(AppDbContext db) : ControllerBase
+{
+    public sealed record PlannerRequest(int Shares, int Horizon, RentAssumptions? Rent);
+    public sealed record Position(Guid PropertyId, string Name, decimal Amount);
+
+    [HttpPost("{propertyId:guid}")]
+    [RequestSizeLimit(1024)]
+    public async Task<IActionResult> Calculate(Guid propertyId, PlannerRequest request, CancellationToken ct)
+    {
+        if (await FinancialActor.ValidateAsync(User, db, ct) is { } denied) return denied;
+        if (request.Shares < 1 || request.Horizon is < 1 or > 10) return BadRequest();
+        var property = await db.Properties.ExcludeTechnicalFixtures().AsNoTracking().Include(p => p.PaymentPlans)
+            .SingleOrDefaultAsync(p => p.Id == propertyId && p.Status != "declined", ct);
+        if (property is null) return NotFound();
+        if (property.TotalShares <= 0 || request.Shares > property.TotalShares) return BadRequest();
+        var demo = User.IsDemo();
+        var owner = User.GetUserId();
+        var balance = demo
+            ? await db.DemoUsers.Where(x => x.Id == owner).Select(x => x.WalletBalance).SingleAsync(ct)
+            : await db.Users.Where(x => x.Id == owner).Select(x => x.WalletBalance).SingleAsync(ct);
+        var available = demo ? await InvestmentStages.DemoAvailableSharesAsync(db, property) : property.AvailableShares;
+        var positions = await InvestmentChoices.PositionValuesAsync(db, owner, demo, ct);
+        var ids = positions.Keys.Append(propertyId).Distinct().ToArray();
+        var names = await db.Properties.AsNoTracking().Where(p => ids.Contains(p.Id)).Select(p => new { p.Id, p.Title })
+            .ToDictionaryAsync(p => p.Id, p => p.Title, ct);
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var rate = await ForecastRateJournal.ReadAsync(db, propertyId, ct);
+        if (!ForecastRateJournal.IsCurrent(rate, today)) rate = await ForecastRateJournal.ReadAsync(db, null, ct);
+        var currentRate = ForecastRateJournal.IsCurrent(rate, today) ? rate : null;
+        var forecast = currentRate is null ? null : InvestmentForecast.Calculate(property,
+            new ForecastRequest(request.Shares, currentRate.Rates, today, new[] { 1, 3, 5, 10, request.Horizon }.Distinct().Order().ToArray(), request.Rent), today);
+        decimal? cost = forecast?.PrimaryPurchaseCost ?? (property.Price > 0
+            ? Math.Round(property.Price / property.TotalShares * request.Shares, 2) : null);
+        var current = positions.Select(p => new Position(p.Key, names.GetValueOrDefault(p.Key) ?? p.Key.ToString(), p.Value)).ToArray();
+        var projected = cost.HasValue && positions.Values.All(v => v >= 0)
+            ? ids.Select(id => new Position(id, names.GetValueOrDefault(id) ?? id.ToString(),
+                positions.GetValueOrDefault(id) + (id == propertyId ? cost.Value : 0))).ToArray() : null;
+        decimal total = positions.Values.Sum();
+        decimal? concentration = total > 0 && positions.Values.All(v => v >= 0) ? positions.GetValueOrDefault(propertyId) / total * 100 : null;
+        decimal? after = cost.HasValue && total + cost.Value > 0 && projected is not null
+            ? (positions.GetValueOrDefault(propertyId) + cost.Value) / (total + cost.Value) * 100 : null;
+        return Ok(new { demo, balance, availableShares = available, cost,
+            additionalFunds = cost.HasValue ? Math.Max(0, cost.Value - balance) : (decimal?)null,
+            remainingBalance = balance - cost, current, projected, concentration, projectedConcentration = after,
+            forecast, rateSource = currentRate?.Source, ratesAsOf = currentRate?.AsOf });
+    }
+}

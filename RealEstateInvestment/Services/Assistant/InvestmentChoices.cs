@@ -246,7 +246,7 @@ internal static class InvestmentChoices
     private static string Usd(decimal value) => value.ToString("0.00", CultureInfo.InvariantCulture) + " USD";
     private static string Percent(decimal value) => value.ToString("0.0", CultureInfo.InvariantCulture) + "%";
 
-    private static Task<Dictionary<Guid, decimal>> PositionValuesAsync(AppDbContext db, Guid owner, bool demo,
+    internal static Task<Dictionary<Guid, decimal>> PositionValuesAsync(AppDbContext db, Guid owner, bool demo,
         CancellationToken ct) => demo
         ? db.DemoInvestments.AsNoTracking().Where(x => x.DemoUserId == owner && x.Shares > 0)
             .GroupBy(x => x.PropertyId).ToDictionaryAsync(g => g.Key, g => g.Sum(x => x.InvestedAmount), ct)

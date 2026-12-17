@@ -6,6 +6,7 @@ import api from '../api';
 import Swiper from 'react-native-swiper';
 import { TouchableOpacity, Modal } from 'react-native';
 import { PropertyAIInsights } from '../components/NativeInvestmentInsights';
+import InvestmentPlanner from '../components/InvestmentPlanner';
 import theme from '../constants/theme';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'PropertyDetail'>;
@@ -108,6 +109,7 @@ const [imageIndex, setImageIndex] = useState(0);
           <Text style={styles.value}>{new Date(completion).toLocaleDateString()}</Text></View>}
         {!!property.about && <Text style={styles.copy}>{property.about}</Text>}
       </View>
+      <InvestmentPlanner key={propertyId} propertyId={propertyId} name={property.title}/>
       <PropertyAIInsights key={propertyId} id={propertyId} onOpenAssistant={() =>
         navigation.navigate('Assistant', { propertyId, question: `Show a forecast for ${property.title}` })}/>
        <Modal visible={modalVisible} transparent={true} onRequestClose={() => setModalVisible(false)}>

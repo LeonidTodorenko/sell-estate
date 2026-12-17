@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import PersonalCashFlow from '../components/PersonalCashFlow';
 import {
   View,
   Text,
@@ -763,6 +764,7 @@ const MyFinanceScreen = () => {
           </View>
         </AnimatedCard>
 
+        <PersonalCashFlow/>
         <AnimatedCard delay={80}>
           <StatCard
             title="Overall Growth"

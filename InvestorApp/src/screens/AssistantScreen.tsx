@@ -91,7 +91,11 @@ function Conversation({ token, navigation, context, signIn }: {
           <Text selectable style={styles.text}>{answer}</Text>
           {allocation && <AssetAllocation russian={answerRussian} title={`${answerRussian ? 'Структура активов' : 'Asset structure'}${allocation.demo ? ' · Demo' : ''}`}
             description={answerRussian ? "Оценка активов в долларах США. Кошелёк включает зачисленные арендные выплаты." : "Estimated values in USD. The wallet includes credited rental payouts."} items={allocation.items}/>}
-          {forecast && <AssistantScenarioCard card={forecast} russian={answerRussian}/>}
+          {forecast && <>
+            <AssistantScenarioCard card={forecast} russian={answerRussian}/>
+            {index === messages.length - 1 && <ScenarioFollowUp russian={!!answerRussian} disabled={disabled}
+              ask={question => { void send(question); }}/>}
+          </>}
           {!!sources?.length && <Text selectable style={styles.text}>Sources: {sources.join(", ")}</Text>}
           {destination && <Action label={copy[destination]} press={() => navigation.navigate(destinations[destination])}/>}
           {unknown && <Action label={copy.faq} press={() => {
@@ -120,6 +124,20 @@ function Conversation({ token, navigation, context, signIn }: {
         setDraft('');
       }}/>
     </View>
+  </View>;
+}
+
+function ScenarioFollowUp({ russian, disabled, ask }: { russian: boolean; disabled: boolean; ask: (question: string) => void }) {
+  const [shares, setShares] = useState('');
+  const valid = /^\d+$/.test(shares) && Number(shares) >= 1 && Number(shares) <= 2147483647;
+  return <View style={styles.row}>
+    {[1, 3, 5, 10].map(year => <Action key={year} disabled={disabled}
+      label={`${year} ${russian ? 'г.' : 'yr'}`}
+      press={() => ask(russian ? `А на ${year} лет?` : `And for ${year} years?`)}/>)}
+    <TextInput accessibilityLabel={russian ? 'Количество долей' : 'Number of shares'} keyboardType="number-pad"
+      placeholder={russian ? 'Доли' : 'Shares'} value={shares} onChangeText={setShares} style={styles.input}/>
+    <Action label={russian ? 'Изменить доли' : 'Update shares'} disabled={disabled || !valid}
+      press={() => ask(russian ? `Покажи прогноз на ${shares} долей` : `Make it ${shares} shares`)}/>
   </View>;
 }
 

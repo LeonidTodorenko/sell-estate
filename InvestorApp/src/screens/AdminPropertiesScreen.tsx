@@ -8,6 +8,7 @@ import { launchImageLibrary } from 'react-native-image-picker';
 import Swiper from 'react-native-swiper';
 import Modal from 'react-native-modal';
 import BlueButton from '../components/BlueButton';
+import ForecastRateEditor from '../components/ForecastRateEditor';
 import theme from '../constants/theme';
 //import PaymentPlanScreen from '../components/PaymentPlanScreen';
 
@@ -181,11 +182,13 @@ const AdminPropertiesScreen = () => {
   return (
     <ScrollView style={styles.container}>
       <Text style={styles.title}>Manage Properties</Text>
+      <ForecastRateEditor/>
       {/* <BlueButton      title="➕ Add Property"          onPress={() => navigation.navigate('PropertyForm')} /> */}
       <BlueButton  icon="➕"  title="Add Property"  onPress={() => navigation.navigate('PropertyForm')}/>
 
       {properties.map((item) => (
         <View key={item.id} style={styles.card}>
+          <ForecastRateEditor propertyId={item.id}/>
           <Text>🏠 {item.title}</Text>
           <Text>📍 {item.location}</Text>
           <Text>💰 {item.price} USD</Text>
