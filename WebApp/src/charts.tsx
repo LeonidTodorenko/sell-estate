@@ -2,7 +2,7 @@ import { useId, useState } from 'react';
 import { money } from './format';
 import { Empty, Resource, useResource } from './ui';
 import { investorPaths, type FinanceStats, type HistoryPoint } from './investor-contracts';
-import { cleanHistory, rangeHistory, validAllocation, type Allocation, type ChartRange } from './chart-data';
+import { assetStructureAvailable, cleanHistory, rangeHistory, validAllocation, type Allocation, type ChartRange } from './chart-data';
 import type { Holding, Session, Totals } from './types';
 
 const colors = ['#087a4e', '#3c91a0', '#a66b2b', '#7b6ab1'];
@@ -101,10 +101,10 @@ export function AssetStructureChart({ data }: { data: Totals }) {
   const items = [
     { label: 'Wallet', value: data.walletBalance },
     { label: 'Investments', value: data.investmentValue },
-    { label: 'Pending applications', value: data.pendingApplicationsValue },
+    { label: 'Open reserves', value: data.pendingApplicationsValue },
     { label: 'Marketplace', value: data.marketValue },
   ];
-  if (items.some(item => item.value == null || !Number.isFinite(item.value))) {
+  if (!assetStructureAvailable(data)) {
     return <section className="panel"><h2>Asset structure</h2>
       <Empty title="Asset breakdown unavailable">Some components are missing from the API response.</Empty>
     </section>;

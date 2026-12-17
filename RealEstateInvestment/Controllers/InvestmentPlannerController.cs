@@ -33,6 +33,7 @@ public sealed class InvestmentPlannerController(AppDbContext db) : ControllerBas
             ? await db.DemoUsers.Where(x => x.Id == owner).Select(x => x.WalletBalance).SingleAsync(ct)
             : await db.Users.Where(x => x.Id == owner).Select(x => x.WalletBalance).SingleAsync(ct);
         var available = demo ? await InvestmentStages.DemoAvailableSharesAsync(db, property) : property.AvailableShares;
+        var canApply = InvestmentStages.CanApply(property, InvestmentStages.Ordered(property.PaymentPlans), available, DateTime.UtcNow);
         var positions = await InvestmentChoices.PositionValuesAsync(db, owner, demo, ct);
         var ids = positions.Keys.Append(propertyId).Distinct().ToArray();
         var names = await db.Properties.AsNoTracking().Where(p => ids.Contains(p.Id)).Select(p => new { p.Id, p.Title })
@@ -53,7 +54,8 @@ public sealed class InvestmentPlannerController(AppDbContext db) : ControllerBas
         decimal? concentration = total > 0 && positions.Values.All(v => v >= 0) ? positions.GetValueOrDefault(propertyId) / total * 100 : null;
         decimal? after = cost.HasValue && total + cost.Value > 0 && projected is not null
             ? (positions.GetValueOrDefault(propertyId) + cost.Value) / (total + cost.Value) * 100 : null;
-        return Ok(new { demo, balance, availableShares = available, cost,
+        return Ok(new { demo, balance, availableShares = available, canApply,
+            purchasableShares = canApply ? available : 0, hypotheticalOnly = !canApply, cost,
             additionalFunds = cost.HasValue ? Math.Max(0, cost.Value - balance) : (decimal?)null,
             remainingBalance = balance - cost, current, projected, concentration, projectedConcentration = after,
             forecast, rateSource = currentRate?.Source, ratesAsOf = currentRate?.AsOf });

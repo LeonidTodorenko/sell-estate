@@ -1022,73 +1022,13 @@ namespace RealEstateInvestment.Controllers
 
         private async Task<decimal> CalculateDemoTotalAssets(Guid userId)
         {
-            var wallet = await _context.DemoUsers.Where(x => x.Id == userId).Select(x => (decimal?)x.WalletBalance).FirstOrDefaultAsync() ?? 0;
-            var investments = await _context.DemoInvestments.Where(x => x.DemoUserId == userId && x.Shares > 0)
-                .Select(x => new { x.Shares, x.Property.Price, x.Property.TotalShares }).ToListAsync();
-            var applications = await _context.DemoInvestmentApplications.Where(x => x.DemoUserId == userId && x.Status == "pending")
-                .Select(x => new { x.RequestedShares, x.Property.Price, x.Property.TotalShares }).ToListAsync();
-            var offers = await _context.DemoShareOffers.Where(x => x.DemoSellerId == userId && x.IsActive)
-                .Select(x => new { x.SharesForSale, x.Property.Price, x.Property.TotalShares }).ToListAsync();
-            return wallet
-                + investments.Sum(x => x.TotalShares == 0 ? 0 : x.Price / x.TotalShares * x.Shares)
-                + applications.Sum(x => x.TotalShares == 0 ? 0 : x.Price / x.TotalShares * x.RequestedShares)
-                + offers.Sum(x => x.TotalShares == 0 ? 0 : x.Price / x.TotalShares * x.SharesForSale);
+            return (await InvestmentReserveTotals.ReadAssetsAsync(_context, userId, true))?.Total ?? 0m;
         }
 
         // Локальный расчёт totalAssets для продавца
         private async Task<decimal> CalculateTotalAssets(Guid userId)
         {
-            var user = await _context.Users.FindAsync(userId);
-            if (user == null) return 0m;
-
-            // investments
-            var totalInvested = await (
-                from i in _context.Investments
-                join p in _context.Properties on i.PropertyId equals p.Id
-                where i.UserId == userId && i.Shares > 0
-                select new
-                {
-                    i.Shares,
-                    p.Price,
-                    p.TotalShares,
-                    ShareValue = p.Price / p.TotalShares
-                }
-            ).ToListAsync();
-
-            decimal investmentValue = totalInvested.Sum(x => x.ShareValue * x.Shares);
-
-            // pending applications
-            var pendingApplications = await (
-                from a in _context.InvestmentApplications
-                join p in _context.Properties on a.PropertyId equals p.Id
-                where a.UserId == userId && a.Status == "pending"
-                select new
-                {
-                    a.RequestedShares,
-                    ShareValue = p.Price / p.TotalShares
-                }
-            ).ToListAsync();
-
-            decimal pendingApplicationsValue = pendingApplications.Sum(x => x.ShareValue * x.RequestedShares);
-
-            // offers on market
-            var marketOffers = await (
-                from o in _context.ShareOffers
-                join p in _context.Properties on o.PropertyId equals p.Id
-                where o.SellerId == userId && o.IsActive
-                select new
-                {
-                    o.SharesForSale,
-                    ShareValue = p.Price / p.TotalShares
-                }
-            ).ToListAsync();
-
-            decimal marketValue = marketOffers.Sum(x => x.ShareValue * x.SharesForSale);
-
-            decimal wallet = user.WalletBalance;
-
-            decimal totalAssets = wallet + investmentValue + pendingApplicationsValue + marketValue;
-            return totalAssets;
+            return (await InvestmentReserveTotals.ReadAssetsAsync(_context, userId, false))?.Total ?? 0m;
         }
 
         // Принять предложение todo удалить метод?

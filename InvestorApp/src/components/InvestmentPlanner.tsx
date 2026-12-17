@@ -6,7 +6,7 @@ import { AssistantScenarioCard, readScenario, type Scenario } from './AssistantS
 import theme from '../constants/theme';
 
 type Result = {
-  demo: boolean; balance: number; availableShares: number; cost: number | null;
+  demo: boolean; balance: number; availableShares: number; canApply: boolean; purchasableShares: number; cost: number | null;
   additionalFunds: number | null; remainingBalance: number | null;
   concentration: number | null; projectedConcentration: number | null;
   current: { propertyId: string; name: string; amount: number }[];
@@ -68,7 +68,9 @@ export default function InvestmentPlanner({ propertyId, name }: { propertyId: st
       {valid && !data && <Text style={styles.text}>{result?.key === key && result.error ? 'Forecast unavailable. Change an input to retry.' : 'Calculating…'}</Text>}
       {data && <>
         <Text style={styles.text}>{data.demo ? 'Demo · ' : ''}Available balance {money(data.balance)}</Text>
-        <Text style={styles.text}>Available shares {data.availableShares}{count > data.availableShares ? ' · Requested shares exceed availability' : ''}</Text>
+        <Text style={styles.text}>Unallocated shares {data.availableShares} · Available to purchase {data.purchasableShares}</Text>
+        {!data.canApply && <Text style={styles.text}>This purchase is currently unavailable. Results are hypothetical only.</Text>}
+        {count > data.purchasableShares && <Text style={styles.text}>Requested shares exceed current purchase availability.</Text>}
         <Text style={styles.text}>Purchase cost {money(data.cost)}</Text>
         <Text style={styles.text}>Additional funds needed {money(data.additionalFunds)}</Text>
         <Text style={styles.text}>Balance after purchase {money(data.remainingBalance)}</Text>

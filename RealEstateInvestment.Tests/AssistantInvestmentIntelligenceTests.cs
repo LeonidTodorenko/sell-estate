@@ -11,6 +11,26 @@ namespace RealEstateInvestment.Tests;
 public sealed class AssistantInvestmentIntelligenceTests
 {
     [Fact]
+    public async Task DemoAvailabilityIsUsedInEnglishAndRussianComparisonsAndFollowUps()
+    {
+        using var host = new AssistantTestHost();
+        Seed(host, "Marina Rental Residence");
+        host.Login(host.Demo, demo: true);
+        var en = await Ask(host, "Compare Marina Rental Residence and Creek Residence");
+        Assert.Contains("available to purchase: 90", en.Answer);
+        var ru = await Ask(host, "Сравни Marina Rental Residence и Creek Residence");
+        Assert.Contains("доступно к покупке: 90", ru.Answer);
+        var options = await Ask(host, "What can I buy with my current balance?");
+        var follow = await Ask(host, "And if I buy 95 shares in Marina Rental Residence?", options.ConversationId);
+        Assert.Contains("Available shares: 90", follow.Answer);
+        Assert.Contains("too few available shares", follow.Answer);
+        var ruOptions = await Ask(host, "Что можно купить на текущий баланс?");
+        var ruFollow = await Ask(host, "А если купить 95 долей в Marina Rental Residence?", ruOptions.ConversationId);
+        Assert.Contains("Свободно долей: 90", ruFollow.Answer);
+        Assert.Contains("Свободных долей недостаточно", ruFollow.Answer);
+    }
+
+    [Fact]
     public async Task PlannerUsesApprovedRatesAndSeparatesDemoBalances()
     {
         using var host = new AssistantTestHost();

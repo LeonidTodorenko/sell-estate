@@ -121,21 +121,21 @@ internal sealed class PersonalFinanceReader(AppDbContext db, ClaimsPrincipal pri
         }
 
         var invested = holdings.Sum(x => Value(x.Price, x.Capacity, x.Shares));
-        var pending = applications.Where(x => x.Status == "pending").Sum(x => Value(x.Price, x.Capacity, x.Shares));
+        var reserve = await InvestmentReserveTotals.ReadAsync(db, owner, demo, ct);
+        var pending = reserve.Amount;
         var totalAssets = Money(balance + invested + pending + listed);
-        var unknown = holdings.Any(x => x.Capacity <= 0) || offers.Any(x => x.Capacity <= 0) ||
-            applications.Any(x => x.Status == "pending" && x.Capacity <= 0);
+        var unknown = !reserve.Complete || holdings.Any(x => x.Capacity <= 0) || offers.Any(x => x.Capacity <= 0);
         return Answer("balance", L(
-            $"Total assets at reference prices: {totalAssets}. Wallet: {Money(balance)}; investments: {Money(invested)}; pending applications: {Money(pending)}; listed shares: {Money(listed)}. Asset values are estimates at property prices.",
-            $"Всего активов по расчётной стоимости: {totalAssets}. Кошелёк: {Money(balance)}; инвестиции: {Money(invested)}; заявки на рассмотрении: {Money(pending)}; выставленные доли: {Money(listed)}. Оценка основана на ценах объектов.")
-            + (unknown ? L(" Some positions have no valid share capacity and are excluded from valuation.",
-                " Из оценки исключены позиции без корректного числа долей объекта.") : ""), now, "OwnersClub Total assets") with
+            $"Total assets at reference prices: {totalAssets}. Wallet: {Money(balance)}; investments: {Money(invested)}; confirmed open reserves: {Money(pending)}; listed shares: {Money(listed)}. Asset values are estimates at property prices.",
+            $"Всего активов по расчётной стоимости: {totalAssets}. Кошелёк: {Money(balance)}; инвестиции: {Money(invested)}; подтверждённые открытые резервы: {Money(pending)}; выставленные доли: {Money(listed)}. Оценка основана на ценах объектов.")
+            + (unknown ? L(" Some positions or reserves could not be verified and are excluded from valuation.",
+                " Из оценки исключены неподтверждённые позиции или резервы.") : ""), now, "OwnersClub Total assets") with
         {
             Allocation = unknown ? null : new("USD", demo,
             [
                 new(L("Wallet", "Кошелёк"), balance),
                 new(L("Investments", "Инвестиции"), invested),
-                new(L("Pending applications", "Заявки на рассмотрении"), pending),
+                new(L("Open reserves", "Открытые резервы"), pending),
                 new(L("Listed shares", "Выставленные доли"), listed),
             ])
         };
@@ -187,7 +187,7 @@ internal sealed class PersonalFinanceReader(AppDbContext db, ClaimsPrincipal pri
             return Clarify(L("Which property? Use its exact title from Properties.", "Какой объект? Укажите точное название из каталога."));
         var title = match.Groups["title"].Value.Trim(' ', '"', '«', '»', '“', '”');
         var catalog = await db.Properties.ExcludeTechnicalFixtures().AsNoTracking().Where(p => p.Status != "declined")
-            .Select(p => new { p.Id, p.Title, p.Price, p.TotalShares, p.AvailableShares, p.Status }).ToListAsync(ct);
+            .Include(p => p.PaymentPlans).ToListAsync(ct);
         var properties = catalog.Where(p => AssistantPropertyNames.Equal(p.Title, title)).Take(2).ToArray();
         if (properties.Length != 1)
             return Clarify(L("I couldn’t identify a unique listed property. Check the exact title in Properties.",
@@ -225,7 +225,7 @@ internal sealed class PersonalFinanceReader(AppDbContext db, ClaimsPrincipal pri
         var price = property.Price / property.TotalShares;
         var cost = price * shares;
         var shortfall = Math.Max(0m, cost - balance);
-        var open = property.Status is not ("sold" or "declined" or "rented") && !(now < stages[0].EventDate);
+        var open = InvestmentStages.CanApply(property, stages, (int)available, now);
         var reservation = active == stages[0];
         var ownApplications = await OpenApplicationsAsync(ct);
         var requested = Money(ownApplications.Sum(x => x.Amount));

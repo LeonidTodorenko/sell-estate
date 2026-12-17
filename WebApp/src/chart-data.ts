@@ -35,3 +35,11 @@ export interface Allocation { label: string; value: number }
 export function validAllocation(items: Allocation[]) {
   return items.filter(item => Number.isFinite(item.value) && item.value > 0);
 }
+
+export function assetStructureAvailable(data: { walletBalance?: number; investmentValue?: number;
+  pendingApplicationsValue?: number; marketValue?: number; totalAssets?: number; reserveComplete?: boolean }) {
+  const parts = [data.walletBalance, data.investmentValue, data.pendingApplicationsValue, data.marketValue];
+  return data.reserveComplete !== false && typeof data.totalAssets === 'number' && Number.isFinite(data.totalAssets) &&
+    parts.every((value): value is number => typeof value === 'number' && Number.isFinite(value)) &&
+    Math.abs((parts as number[]).reduce((sum, value) => sum + value, 0) - data.totalAssets) < 0.01;
+}

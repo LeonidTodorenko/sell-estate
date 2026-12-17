@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using RealEstateInvestment.Data;
@@ -233,62 +233,7 @@ namespace RealEstateInvestment.Controllers
 
         private async Task<decimal> CalculateTotalAssets(Guid userId)
         {
-            var user = await _db.Users.FindAsync(userId);
-            if (user == null) return 0m;
-
-            // investments
-            var totalInvested = await (
-                from i in _db.Investments
-                join p in _db.Properties on i.PropertyId equals p.Id
-                where i.UserId == userId && i.Shares > 0
-                select new
-                {
-                    i.Shares,
-                    p.Price,
-                    p.TotalShares,
-                    ShareValue = p.Price / p.TotalShares
-                }
-            ).ToListAsync();
-
-            decimal investmentValue = totalInvested.Sum(x => x.ShareValue * x.Shares);
-
-            // applications
-            var pendingApplications = await (
-                from a in _db.InvestmentApplications
-                join p in _db.Properties on a.PropertyId equals p.Id
-                where a.UserId == userId && a.Status == "pending"
-                select new
-                {
-                    a.RequestedShares,
-                    ShareValue = p.Price / p.TotalShares
-                }
-            ).ToListAsync();
-
-            decimal pendingApplicationsValue = pendingApplications.Sum(x => x.ShareValue * x.RequestedShares);
-
-            // offers on market
-            var marketOffers = await (
-                from o in _db.ShareOffers
-                join p in _db.Properties on o.PropertyId equals p.Id
-                where o.SellerId == userId && o.IsActive
-                select new
-                {
-                    o.SharesForSale,
-                    ShareValue = p.Price / p.TotalShares
-                }
-            ).ToListAsync();
-
-            decimal marketValue = marketOffers.Sum(x => x.ShareValue * x.SharesForSale);
-
-            // wallet
-            decimal wallet = user.WalletBalance;
-
-            // rental income можем включать/не включать по договорённости,
-            // в ТЗ написано, что это тоже часть состояния
-            // добавим его как накопленный доход  
-            decimal totalAssets = wallet + investmentValue + pendingApplicationsValue + marketValue;
-
-            return totalAssets;
+            return (await InvestmentReserveTotals.ReadAssetsAsync(_db, userId, false))?.Total ?? 0m;
         }
     }
 }

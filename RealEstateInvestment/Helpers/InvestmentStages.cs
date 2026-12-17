@@ -12,6 +12,11 @@ internal static class InvestmentStages
     public static PaymentPlan? Active(List<PaymentPlan> plans, DateTime now) => plans
         .FirstOrDefault(x => x.EventDate <= now && now <= x.DueDate);
 
+    // Matches the existing workflow quote and submission opening conditions.
+    public static bool CanApply(Property property, List<PaymentPlan> plans, int available, DateTime now) =>
+        plans.Count > 0 && property.Price > 0 && property.TotalShares > 0 && available > 0 &&
+        property.Status is not ("sold" or "declined" or "rented") && !(now < plans[0].EventDate);
+
     public static async Task<int> DemoAvailableSharesAsync(AppDbContext db, Property property)
     {
         var allocated = await db.DemoInvestments.Where(x => x.PropertyId == property.Id).SumAsync(x => (int?)x.Shares) ?? 0;

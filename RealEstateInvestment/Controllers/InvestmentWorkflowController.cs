@@ -30,8 +30,7 @@ public sealed class InvestmentWorkflowController(AppDbContext db, IConfiguration
         var availableShares = User.IsDemo()
             ? await InvestmentStages.DemoAvailableSharesAsync(db, p)
             : p.AvailableShares;
-        var open = plans.Count > 0 && p.Price > 0 && p.TotalShares > 0 && availableShares > 0 &&
-            p.Status is not ("sold" or "declined" or "rented") && !(now < plans[0].EventDate);
+        var open = InvestmentStages.CanApply(p, plans, availableShares, now);
         var automatic = HttpContext.RequestServices.GetRequiredService<IConfiguration>().GetValue<bool>(BackgroundJobRegistration.EnabledSetting);
         return Ok(new { propertyId = id, availableShares, p.TotalShares,
             pricePerShare = p.TotalShares > 0 ? p.Price / p.TotalShares : 0,

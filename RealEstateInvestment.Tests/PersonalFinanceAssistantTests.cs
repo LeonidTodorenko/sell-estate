@@ -197,7 +197,7 @@ public sealed class PersonalFinanceAssistantTests
         public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
             CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken ct = default)
         {
-            if (command.CommandText.Contains("upper(", StringComparison.OrdinalIgnoreCase) && Reached.TrySetResult())
+            if (command.CommandText.Contains("FROM \"Properties\"", StringComparison.OrdinalIgnoreCase) && Reached.TrySetResult())
                 await Resume.Task.WaitAsync(ct);
             return result;
         }

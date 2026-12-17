@@ -25,13 +25,11 @@ public sealed class PersonalCashFlowController(AppDbContext db) : ControllerBase
                 .Select(t => new { t.Type, t.Amount }).ToListAsync(ct)
             : await db.UserTransactions.AsNoTracking().Where(t => t.UserId == owner && t.Timestamp >= from && t.Timestamp <= now)
                 .Select(t => new { t.Type, t.Amount }).ToListAsync(ct);
-        // Use the same signed transaction categories as assets-summary history.
-        var inflows = new[] { TransactionType.Deposit, TransactionType.ShareMarketSell, TransactionType.RentIncome, TransactionType.WithdrawalRefund };
-        var outflows = new[] { TransactionType.Investment, TransactionType.Withdrawal, TransactionType.Buyback, TransactionType.ShareMarketBuy };
-        var groups = entries.Where(t => t.Amount >= 0).GroupBy(t => t.Type)
+        var complete = entries.All(t => WalletTransactionDirection.Delta(t.Type, t.Amount).HasValue);
+        var groups = entries.Where(t => WalletTransactionDirection.Delta(t.Type, t.Amount).HasValue).GroupBy(t => t.Type)
             .ToDictionary(g => g.Key, g => g.Sum(t => t.Amount));
-        return Ok(new { demo = User.IsDemo(), currency = "USD", from, through = now,
-            inflows = inflows.Where(groups.ContainsKey).Select(t => new { type = t.ToString(), amount = groups[t] }),
-            outflows = outflows.Where(groups.ContainsKey).Select(t => new { type = t.ToString(), amount = groups[t] }) });
+        return Ok(new { demo = User.IsDemo(), currency = "USD", from, through = now, complete,
+            inflows = groups.Where(g => WalletTransactionDirection.Sign(g.Key) == 1).Select(g => new { type = g.Key.ToString(), amount = g.Value }),
+            outflows = groups.Where(g => WalletTransactionDirection.Sign(g.Key) == -1).Select(g => new { type = g.Key.ToString(), amount = g.Value }) });
     }
 }

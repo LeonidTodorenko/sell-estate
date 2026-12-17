@@ -212,11 +212,8 @@ namespace RealEstateInvestment.Controllers
                 var demoRentalIncome = investments.Sum(x => x.MonthlyRentalIncome > 0 && x.TotalShares > 0
                     ? x.MonthlyRentalIncome / x.TotalShares * x.Shares : 0m);
 
-                var pending = await (from a in _context.DemoInvestmentApplications
-                                     join p in _context.Properties on a.PropertyId equals p.Id
-                                     where a.DemoUserId == userId && a.Status == "pending"
-                                     select new { a.RequestedShares, p.Price, p.TotalShares }).ToListAsync();
-                var demoPendingApplicationsValue = pending.Sum(x => x.TotalShares > 0 ? x.Price / x.TotalShares * x.RequestedShares : 0m);
+                var demoReserve = await InvestmentReserveTotals.ReadAsync(_context, userId, true);
+                var demoPendingApplicationsValue = demoReserve.Amount;
 
                 var market = await (from o in _context.DemoShareOffers
                                     join p in _context.Properties on o.PropertyId equals p.Id
@@ -232,6 +229,7 @@ namespace RealEstateInvestment.Controllers
                     walletBalance = demoUser.WalletBalance,
                     investmentValue = demoInvestmentValue,
                     pendingApplicationsValue = demoPendingApplicationsValue,
+                    reserveComplete = demoReserve.Complete,
                     marketValue = demoMarketValue,
                     rentalIncome = demoRentalIncome,
                     totalAssets = demoTotalAssets,
@@ -257,7 +255,7 @@ namespace RealEstateInvestment.Controllers
                     p.Price,
                     p.TotalShares,
                     p.MonthlyRentalIncome,
-                    ShareValue = p.Price / p.TotalShares
+                    ShareValue = p.TotalShares > 0 ? p.Price / p.TotalShares : 0m
                 }
             ).ToListAsync();
 
@@ -271,18 +269,8 @@ namespace RealEstateInvestment.Controllers
             );
 
             // applications
-            var pendingApplications = await (
-                from a in _context.InvestmentApplications
-                join p in _context.Properties on a.PropertyId equals p.Id
-                where a.UserId == userId && a.Status == "pending"
-                select new
-                {
-                    a.RequestedShares,
-                    ShareValue = p.Price / p.TotalShares
-                }
-            ).ToListAsync();
-
-            decimal pendingApplicationsValue = pendingApplications.Sum(x => x.ShareValue * x.RequestedShares);
+            var reserve = await InvestmentReserveTotals.ReadAsync(_context, userId, false);
+            decimal pendingApplicationsValue = reserve.Amount;
 
             // shares placed on market
             var marketOffers = await (
@@ -292,7 +280,7 @@ namespace RealEstateInvestment.Controllers
                 select new
                 {
                     o.SharesForSale,
-                    ShareValue = p.Price / p.TotalShares
+                    ShareValue = p.TotalShares > 0 ? p.Price / p.TotalShares : 0m
                 }
             ).ToListAsync();
 
@@ -318,6 +306,7 @@ namespace RealEstateInvestment.Controllers
                 walletBalance = wallet,
                 investmentValue,
                 pendingApplicationsValue,
+                reserveComplete = reserve.Complete,
                 marketValue,
                 rentalIncome,
                 totalAssets,
@@ -441,34 +430,9 @@ namespace RealEstateInvestment.Controllers
                         var dateStr = tx.Timestamp.ToString("yyyy-MM-dd");
 
                         // Изменение "общего" ряда (как раньше)
-                        var deltaAll = tx.Type switch
-                        {
-                            TransactionType.Deposit => tx.Amount,
-                            TransactionType.ShareMarketSell => tx.Amount,
-                            TransactionType.RentIncome => tx.Amount,
-                            TransactionType.Investment => -tx.Amount,
-                            TransactionType.Withdrawal => -tx.Amount,
-                            TransactionType.WithdrawalRefund => tx.Amount,
-                            TransactionType.Buyback => -tx.Amount,
-                            TransactionType.ShareMarketBuy => -tx.Amount,
-                            _ => 0m
-                        };
-                        runningTotalAll += deltaAll;
-
-                        // Изменение equity (без аренды)
-                        var deltaEquity = tx.Type switch
-                        {
-                            TransactionType.Deposit => tx.Amount,
-                            TransactionType.ShareMarketSell => tx.Amount,
-                            TransactionType.Investment => -tx.Amount,
-                            TransactionType.Withdrawal => -tx.Amount,
-                            TransactionType.WithdrawalRefund => tx.Amount,
-                            TransactionType.Buyback => -tx.Amount,
-                            TransactionType.ShareMarketBuy => -tx.Amount,
-                            // RentIncome игнорируем
-                            _ => 0m
-                        };
-                        runningEquity += deltaEquity;
+                        var delta = WalletTransactionDirection.Delta(tx.Type, tx.Amount) ?? 0m;
+                        runningTotalAll += delta;
+                        runningEquity += tx.Type == TransactionType.RentIncome ? 0m : delta;
 
                         // Только аренда
                         if (tx.Type == TransactionType.RentIncome)
@@ -504,10 +468,12 @@ namespace RealEstateInvestment.Controllers
                     combinedHistory.Add(new { date = d, total = Math.Round(lastEq + lastRent, 2) });
                 }
 
-                var totalAssets = Math.Round(user.WalletBalance + investmentValue, 2);
+                var statusBasis = Math.Round(user.WalletBalance + investmentValue, 2);
+                var assets = await InvestmentReserveTotals.ReadAssetsAsync(_context, id, false);
+                var totalAssets = Math.Round(assets!.Total, 2);
 
                 // статус
-                var status = UserFeeHelper.GetStatus(totalAssets);
+                var status = UserFeeHelper.GetStatus(statusBasis);
                 var (baseFee, withRefFee) = UserFeeHelper.GetUserFeePercents(status);
                 bool hasReferrer = await _context.Referrals
                     .AnyAsync(r => r.InviterUserId == id && r.RewardValidUntil > DateTime.UtcNow);
@@ -518,6 +484,9 @@ namespace RealEstateInvestment.Controllers
                     walletBalance = user.WalletBalance,
                     investmentValue = Math.Round(investmentValue, 2),
                     totalAssets,
+                    pendingApplicationsValue = assets.Reserve.Amount,
+                    marketValue = assets.Listed,
+                    reserveComplete = assets.Reserve.Complete,
 
                     // агрегаты
                     rentalIncome = Math.Round(totalRentalIncome, 2),
@@ -763,18 +732,9 @@ namespace RealEstateInvestment.Controllers
             foreach (var tx in transactions)
             {
                 var date = tx.Timestamp.ToString("yyyy-MM-dd");
-                all += tx.Type switch
-                {
-                    TransactionType.Deposit or TransactionType.ShareMarketSell or TransactionType.RentIncome => tx.Amount,
-                    TransactionType.Investment or TransactionType.Withdrawal or TransactionType.Buyback or TransactionType.ShareMarketBuy => -tx.Amount,
-                    _ => 0m
-                };
-                equity += tx.Type switch
-                {
-                    TransactionType.Deposit or TransactionType.ShareMarketSell => tx.Amount,
-                    TransactionType.Investment or TransactionType.Withdrawal or TransactionType.Buyback or TransactionType.ShareMarketBuy => -tx.Amount,
-                    _ => 0m
-                };
+                var delta = WalletTransactionDirection.Delta(tx.Type, tx.Amount) ?? 0m;
+                all += delta;
+                equity += tx.Type == TransactionType.RentIncome ? 0m : delta;
                 if (tx.Type == TransactionType.RentIncome) { rent += tx.Amount; totalRent += tx.Amount; }
                 assetMap[date] = Math.Round(all, 2);
                 equityMap[date] = Math.Round(equity, 2);
@@ -791,14 +751,17 @@ namespace RealEstateInvestment.Controllers
                 if (rentMap.TryGetValue(date, out var ri)) lastRent = ri;
                 combinedHistory.Add(new { date, total = Math.Round(lastEquity + lastRent, 2) });
             }
-            var totalAssets = Math.Round(user.WalletBalance + investmentValue, 2);
-            var status = UserFeeHelper.GetStatus(totalAssets);
+            var statusBasis = Math.Round(user.WalletBalance + investmentValue, 2);
+            var assets = await InvestmentReserveTotals.ReadAssetsAsync(_context, demoUserId, true);
+            var totalAssets = Math.Round(assets!.Total, 2);
+            var status = UserFeeHelper.GetStatus(statusBasis);
             var (baseFee, withRefFee) = UserFeeHelper.GetUserFeePercents(status);
             return Ok(new
             {
                 walletBalance = user.WalletBalance,
                 investmentValue = Math.Round(investmentValue, 2),
-                totalAssets,
+                totalAssets, pendingApplicationsValue = assets.Reserve.Amount, marketValue = assets.Listed,
+                reserveComplete = assets.Reserve.Complete,
                 rentalIncome = Math.Round(totalRent, 2),
                 assetHistory, equityHistory, rentIncomeHistory, combinedHistory,
                 clubStatus = status.ToString(), hasReferrer = false, clubFeePercent = baseFee,

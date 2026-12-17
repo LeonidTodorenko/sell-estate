@@ -15,6 +15,15 @@ export function InvestmentPlanner({ propertyId, totalShares, assistant = false, 
   const [attempt, setAttempt] = useState(0);
   const [rateSource, setRateSource] = useState<string>();
   const ratesEdited = useRef(false);
+  const [availability, setAvailability] = useState<{ canApply: boolean; availableShares: number } | null>();
+  useEffect(() => {
+    const controller = new AbortController();
+    setAvailability(undefined);
+    api<{ canApply: boolean; availableShares: number }>(`/investment-workflow/properties/${encodeURIComponent(propertyId)}`, controller.signal)
+      .then(value => { if (!controller.signal.aborted) setAvailability(value); })
+      .catch(() => { if (!controller.signal.aborted) setAvailability(null); });
+    return () => controller.abort();
+  }, [propertyId]);
   useEffect(() => {
     if (assistant) return;
     const controller = new AbortController();
@@ -80,6 +89,10 @@ export function InvestmentPlanner({ propertyId, totalShares, assistant = false, 
       {isDemo && <span className="tag">Demo</span>}
       <p>Model the cost of buying shares, their value under different scenarios, and the timing of rental income.</p>
       <p className="forecast-risk">Prices can fall and you could lose money. Growth rates are illustrative assumptions. Returns are uncertain.</p>
+      {availability === undefined ? <p role="status">Checking purchase availability…</p> : availability === null
+        ? <p role="status">Purchase availability could not be verified. Forecasts are hypothetical.</p>
+        : <p role="status">{availability.canApply ? `Available to purchase: ${availability.availableShares} shares.` :
+          `Purchase currently closed. Unallocated shares: ${availability.availableShares}. Forecasts are hypothetical.`}</p>}
     </header>
     <div className="forecast-controls">
       {edit('shares', 'Shares to model', { min: 1, max: totalShares > 0 ? totalShares : 2147483647, step: 1 })}
