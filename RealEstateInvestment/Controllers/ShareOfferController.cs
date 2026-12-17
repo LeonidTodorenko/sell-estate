@@ -410,7 +410,8 @@ namespace RealEstateInvestment.Controllers
             try {
                 await new ShareOfferSettlement(_context, _superUserService)
                     .Settle(offer, buyer, seller, sharesToBuy, offer.BuyoutPricePerShare.Value);
-            } catch (InvalidOperationException ex) { return BadRequest(ex.Message); }
+            } catch (IncompleteAssetsException ex) { return Conflict(new { message = ex.Message }); }
+            catch (InvalidOperationException ex) { return BadRequest(ex.Message); }
 
             await _context.SaveChangesAsync();
             await financialTransaction.CommitAsync();
@@ -749,7 +750,9 @@ namespace RealEstateInvestment.Controllers
 
             if (User.IsDemo())
             {
-                var assets = await CalculateDemoTotalAssets(User.GetUserId());
+                decimal assets;
+                try { assets = await CalculateDemoTotalAssets(User.GetUserId()); }
+                catch (IncompleteAssetsException ex) { return Conflict(new { message = ex.Message }); }
                 var demoStatus = UserFeeHelper.GetStatus(assets);
                 var (demoBaseFee, demoWithReferralFee) = UserFeeHelper.GetUserFeePercents(demoStatus);
                 var (rewardPercent, rewardYears) = UserFeeHelper.GetReferrerRewardByTotal(assets);
@@ -760,7 +763,9 @@ namespace RealEstateInvestment.Controllers
                 return NotFound(new { message = "User not found" });
 
             // 1) Считаем totalAssets для клубного уровня
-            decimal totalAssets = await CalculateTotalAssets(userId);
+            decimal totalAssets;
+            try { totalAssets = await CalculateTotalAssets(userId); }
+            catch (IncompleteAssetsException ex) { return Conflict(new { message = ex.Message }); }
 
             // 2) Получаем клубный статус
             var status = UserFeeHelper.GetStatus(totalAssets);
@@ -897,7 +902,9 @@ namespace RealEstateInvestment.Controllers
             var fee = 0m;
             if (profit > 0)
             {
-                var assets = await CalculateDemoTotalAssets(seller.Id);
+                decimal assets;
+                try { assets = await CalculateDemoTotalAssets(seller.Id); }
+                catch (IncompleteAssetsException ex) { return Conflict(new { message = ex.Message }); }
                 var (baseFee, _) = UserFeeHelper.GetUserFeePercents(UserFeeHelper.GetStatus(assets));
                 fee = Math.Max(0, Math.Round(profit * baseFee, 2));
             }
@@ -911,7 +918,8 @@ namespace RealEstateInvestment.Controllers
             else { investment.Shares += request.SharesToBuy; investment.InvestedAmount += total; }
             _context.DemoShareTransactions.Add(new DemoShareTransaction { DemoBuyerId = buyerId, DemoSellerId = seller.Id, PropertyId = offer.PropertyId, Shares = request.SharesToBuy, PricePerShare = offer.BuyoutPricePerShare.Value });
             AddDemoUserTransaction(buyerId, TransactionType.ShareMarketBuy, total, request.SharesToBuy, offer.Property, "Demo share market buy");
-            AddDemoUserTransaction(seller.Id, TransactionType.ShareMarketSell, total, request.SharesToBuy, offer.Property, $"Demo share market sell; fee={fee:F2}");
+            AddDemoUserTransaction(seller.Id, TransactionType.ShareMarketSell, total, request.SharesToBuy, offer.Property, $"Demo share market sell; offer={offerId}; fee={fee.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
+            if (fee > 0) AddDemoUserTransaction(seller.Id, TransactionType.ShareMarketFee, fee, request.SharesToBuy, offer.Property, $"Demo share market fee; offer={offerId}");
             AddDemoLog(buyerId, "BuyShare", $"Offer={offerId}; Total={total:F2}; Fee={fee:F2}");
             buyer.LastActiveAt = seller.LastActiveAt = DateTime.UtcNow;
             await _context.SaveChangesAsync();
@@ -949,6 +957,7 @@ namespace RealEstateInvestment.Controllers
                 _context.DemoInvestments.Add(new DemoInvestment { DemoUserId = userId, PropertyId = offer.PropertyId, Shares = offer.SharesForSale, InvestedAmount = offer.LockedInvestedAmount });
             else { investment.Shares += offer.SharesForSale; investment.InvestedAmount += offer.LockedInvestedAmount; }
             offer.IsActive = false;
+            if (fee > 0) _context.DemoUserTransactions.Add(new DemoUserTransaction { DemoUserId = userId, Type = TransactionType.CancelListingFee, Amount = fee, PropertyId = offer.PropertyId, Timestamp = DateTime.UtcNow, Notes = $"Demo cancellation fee; offer={offerId}" });
             AddDemoLog(userId, "CancelOffer", $"Offer={offerId}; Fee={fee:F2}");
             seller.LastActiveAt = DateTime.UtcNow;
             await _context.SaveChangesAsync();
@@ -1022,13 +1031,13 @@ namespace RealEstateInvestment.Controllers
 
         private async Task<decimal> CalculateDemoTotalAssets(Guid userId)
         {
-            return (await InvestmentReserveTotals.ReadAssetsAsync(_context, userId, true))?.Total ?? 0m;
+            return await InvestmentReserveTotals.RequireAsync(_context, userId, true);
         }
 
         // Локальный расчёт totalAssets для продавца
         private async Task<decimal> CalculateTotalAssets(Guid userId)
         {
-            return (await InvestmentReserveTotals.ReadAssetsAsync(_context, userId, false))?.Total ?? 0m;
+            return await InvestmentReserveTotals.RequireAsync(_context, userId);
         }
 
         // Принять предложение todo удалить метод?

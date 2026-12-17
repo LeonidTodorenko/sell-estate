@@ -19,7 +19,7 @@ internal sealed class ShareOfferSettlement(AppDbContext _context, ISuperUserServ
         var property = await _context.Properties.SingleAsync(x => x.Id == offer.PropertyId);
         var buyerId = buyer.Id;
             // === 1. Покупатель платит полную цену ===
-            buyer.WalletBalance -= totalCost;
+
 
             // === 2. Считаем себестоимость и прибыль продавца ===
             // При создании оффера мы посчитали LockedInvestedAmount для всех выставленных шеров
@@ -40,7 +40,7 @@ internal sealed class ShareOfferSettlement(AppDbContext _context, ISuperUserServ
 
                 // реферальная связь (если продавца кто-то пригласил)
                 var referral = await _context.Referrals
-                    .Where(r => r.RefereeUserId == seller.Id && r.RewardValidUntil > DateTime.UtcNow)
+                    .Where(r => r.RefereeUserId == seller.Id)
                     .FirstOrDefaultAsync();
 
                 bool hasReferrer = referral != null;
@@ -58,7 +58,7 @@ internal sealed class ShareOfferSettlement(AppDbContext _context, ISuperUserServ
                 if (superUser == null)
                     throw new InvalidOperationException("Super user not configured");
 
-                if (hasReferrer && referral!.ReferrerRewardPercent > 0m && platformFee > 0m)
+                if (hasReferrer && referral!.RewardValidUntil > DateTime.UtcNow && referral.ReferrerRewardPercent > 0m && platformFee > 0m)
                 {
                     referralReward = Math.Round(platformFee * Math.Clamp(referral.ReferrerRewardPercent, 0m, 1m), 2);
                     clubIncome = platformFee - referralReward;
@@ -113,6 +113,7 @@ internal sealed class ShareOfferSettlement(AppDbContext _context, ISuperUserServ
 
             // === 4. Продавец получает сумму после вычета комиссии ===
             decimal sellerReceives = totalCost - platformFee;
+            buyer.WalletBalance -= totalCost;
             seller.WalletBalance += sellerReceives;
 
             // Consume only the shares and basis actually sold.
@@ -243,59 +244,7 @@ internal sealed class ShareOfferSettlement(AppDbContext _context, ISuperUserServ
         offer.LockedInvestedAmount = 0;
         offer.IsActive = false;
     }
-        private async Task<decimal> CalculateTotalAssets(Guid userId)
-        {
-            var user = await _context.Users.FindAsync(userId);
-            if (user == null) return 0m;
-
-            // investments
-            var totalInvested = await (
-                from i in _context.Investments
-                join p in _context.Properties on i.PropertyId equals p.Id
-                where i.UserId == userId && i.Shares > 0
-                select new
-                {
-                    i.Shares,
-                    p.Price,
-                    p.TotalShares,
-                    ShareValue = p.Price / p.TotalShares
-                }
-            ).ToListAsync();
-
-            decimal investmentValue = totalInvested.Sum(x => x.ShareValue * x.Shares);
-
-            // pending applications
-            var pendingApplications = await (
-                from a in _context.InvestmentApplications
-                join p in _context.Properties on a.PropertyId equals p.Id
-                where a.UserId == userId && a.Status == "pending"
-                select new
-                {
-                    a.RequestedShares,
-                    ShareValue = p.Price / p.TotalShares
-                }
-            ).ToListAsync();
-
-            decimal pendingApplicationsValue = pendingApplications.Sum(x => x.ShareValue * x.RequestedShares);
-
-            // offers on market
-            var marketOffers = await (
-                from o in _context.ShareOffers
-                join p in _context.Properties on o.PropertyId equals p.Id
-                where o.SellerId == userId && o.IsActive
-                select new
-                {
-                    o.SharesForSale,
-                    ShareValue = p.Price / p.TotalShares
-                }
-            ).ToListAsync();
-
-            decimal marketValue = marketOffers.Sum(x => x.ShareValue * x.SharesForSale);
-
-            decimal wallet = user.WalletBalance;
-
-            decimal totalAssets = wallet + investmentValue + pendingApplicationsValue + marketValue;
-            return totalAssets;
-        }
+        private Task<decimal> CalculateTotalAssets(Guid userId) =>
+            InvestmentReserveTotals.RequireAsync(_context, userId);
 
 }

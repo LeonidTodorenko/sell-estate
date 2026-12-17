@@ -194,131 +194,27 @@ namespace RealEstateInvestment.Controllers
         [HttpGet("{userId}/total-assets")]
         public async Task<IActionResult> GetTotalAssets(Guid userId)
         {
-            if (await PrivateDataAccess.RequireOwnerAsync(User, _context, userId, HttpContext.RequestServices.GetRequiredService<IConfiguration>(), allowAdmin: true) is { } accessError) return accessError;
-
-            if (User.IsDemo())
-            {
-                userId = User.ResolveRequestedUserId(userId);
-                if (userId == Guid.Empty) return Unauthorized();
-
-                var demoUser = await _context.DemoUsers.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId);
-                if (demoUser == null) return NotFound(new { message = "User not found" });
-
-                var investments = await (from i in _context.DemoInvestments
-                                         join p in _context.Properties on i.PropertyId equals p.Id
-                                         where i.DemoUserId == userId && i.Shares > 0
-                                         select new { i.Shares, p.Price, p.TotalShares, p.MonthlyRentalIncome }).ToListAsync();
-                var demoInvestmentValue = investments.Sum(x => x.TotalShares > 0 ? x.Price / x.TotalShares * x.Shares : 0m);
-                var demoRentalIncome = investments.Sum(x => x.MonthlyRentalIncome > 0 && x.TotalShares > 0
-                    ? x.MonthlyRentalIncome / x.TotalShares * x.Shares : 0m);
-
-                var demoReserve = await InvestmentReserveTotals.ReadAsync(_context, userId, true);
-                var demoPendingApplicationsValue = demoReserve.Amount;
-
-                var market = await (from o in _context.DemoShareOffers
-                                    join p in _context.Properties on o.PropertyId equals p.Id
-                                    where o.DemoSellerId == userId && o.IsActive
-                                    select new { o.SharesForSale, p.Price, p.TotalShares }).ToListAsync();
-                var demoMarketValue = market.Sum(x => x.TotalShares > 0 ? x.Price / x.TotalShares * x.SharesForSale : 0m);
-                var demoTotalAssets = demoUser.WalletBalance + demoInvestmentValue + demoPendingApplicationsValue + demoMarketValue;
-                var demoStatus = UserFeeHelper.GetStatus(demoTotalAssets);
-                var (demoBaseFee, demoWithRefFee) = UserFeeHelper.GetUserFeePercents(demoStatus);
-
-                return Ok(new
-                {
-                    walletBalance = demoUser.WalletBalance,
-                    investmentValue = demoInvestmentValue,
-                    pendingApplicationsValue = demoPendingApplicationsValue,
-                    reserveComplete = demoReserve.Complete,
-                    marketValue = demoMarketValue,
-                    rentalIncome = demoRentalIncome,
-                    totalAssets = demoTotalAssets,
-                    clubStatus = demoStatus.ToString(),
-                    hasReferrer = false,
-                    clubFeePercent = demoBaseFee,
-                    baseFeePercent = demoBaseFee,
-                    referralFeePercent = demoWithRefFee
-                });
-            }
-
-            var user = await _context.Users.FindAsync(userId);
-            if (user == null) return NotFound(new { message = "User not found" });
-
-            // investments
-            var totalInvested = await (
-                from i in _context.Investments
-                join p in _context.Properties on i.PropertyId equals p.Id
-                where i.UserId == userId && i.Shares > 0
-                select new
-                {
-                    i.Shares,
-                    p.Price,
-                    p.TotalShares,
-                    p.MonthlyRentalIncome,
-                    ShareValue = p.TotalShares > 0 ? p.Price / p.TotalShares : 0m
-                }
-            ).ToListAsync();
-
-            decimal investmentValue = totalInvested.Sum(x => x.ShareValue * x.Shares);
-
-            // rental income (текущий теоретический месячный доход)
-            decimal rentalIncome = totalInvested.Sum(x =>
-                x.MonthlyRentalIncome > 0 && x.TotalShares > 0
-                    ? (x.MonthlyRentalIncome / x.TotalShares) * x.Shares
-                    : 0
-            );
-
-            // applications
-            var reserve = await InvestmentReserveTotals.ReadAsync(_context, userId, false);
-            decimal pendingApplicationsValue = reserve.Amount;
-
-            // shares placed on market
-            var marketOffers = await (
-                from o in _context.ShareOffers
-                join p in _context.Properties on o.PropertyId equals p.Id
-                where o.SellerId == userId && o.IsActive
-                select new
-                {
-                    o.SharesForSale,
-                    ShareValue = p.TotalShares > 0 ? p.Price / p.TotalShares : 0m
-                }
-            ).ToListAsync();
-
-            decimal marketValue = marketOffers.Sum(x => x.ShareValue * x.SharesForSale);
-
-            // balance
-            decimal wallet = user.WalletBalance;
-
-            // total sum
-            decimal totalAssets = wallet + investmentValue + pendingApplicationsValue + marketValue;
-
-            // === Клубный статус + проценты ===
-            var status = UserFeeHelper.GetStatus(totalAssets);
-            var (baseFee, withRefFee) = UserFeeHelper.GetUserFeePercents(status);
-
-            bool hasReferrer = await _context.Referrals
-                .AnyAsync(r => r.InviterUserId == userId && r.RewardValidUntil > DateTime.UtcNow);
-
-            var clubFeePercent = hasReferrer ? withRefFee : baseFee;
-
-            return Ok(new
-            {
-                walletBalance = wallet,
-                investmentValue,
-                pendingApplicationsValue,
-                reserveComplete = reserve.Complete,
-                marketValue,
-                rentalIncome,
-                totalAssets,
-
-                clubStatus = status.ToString(),
-                hasReferrer,
-                clubFeePercent,
-                baseFeePercent = baseFee,
-                referralFeePercent = withRefFee
-            });
+            if (await PrivateDataAccess.RequireOwnerAsync(User, _context, userId, HttpContext.RequestServices.GetRequiredService<IConfiguration>(), allowAdmin: true) is { } error) return error;
+            bool demo = User.IsDemo();
+            if (demo) userId = User.GetUserId();
+            var assets = await InvestmentReserveTotals.ReadAssetsAsync(_context, userId, demo);
+            if (assets == null) return NotFound();
+            var rent = demo
+                ? await _context.DemoInvestments.Where(i => i.DemoUserId == userId && i.Shares > 0)
+                    .Select(i => new { i.Shares, i.Property.MonthlyRentalIncome, i.Property.TotalShares }).ToListAsync()
+                : await _context.Investments.Where(i => i.UserId == userId && i.Shares > 0)
+                    .Select(i => new { i.Shares, i.Property.MonthlyRentalIncome, i.Property.TotalShares }).ToListAsync();
+            var status = assets.Reserve.Complete ? UserFeeHelper.GetStatus(assets.Total) : (RealEstateInvestment.Enums.UserClubStatus?)null;
+            var fees = status.HasValue ? UserFeeHelper.GetUserFeePercents(status.Value) : ((decimal baseFee, decimal withReferralFee)?)null;
+            bool hasReferrer = !demo && await _context.Referrals.AnyAsync(r => r.RefereeUserId == userId);
+            return Ok(new { walletBalance = assets.Wallet, investmentValue = assets.Investments,
+                pendingApplicationsValue = assets.Reserve.Amount, reserveComplete = assets.Reserve.Complete,
+                marketValue = assets.Listed, totalAssets = assets.Total,
+                rentalIncome = rent.Sum(x => x.TotalShares > 0 ? x.MonthlyRentalIncome / x.TotalShares * x.Shares : 0),
+                clubStatus = status?.ToString(), hasReferrer, baseFeePercent = fees?.baseFee,
+                referralFeePercent = fees?.withReferralFee,
+                clubFeePercent = hasReferrer ? fees?.withReferralFee : fees?.baseFee });
         }
-
 
         [HttpGet("me/rent-income-history")]
         [Authorize]
@@ -468,21 +364,21 @@ namespace RealEstateInvestment.Controllers
                     combinedHistory.Add(new { date = d, total = Math.Round(lastEq + lastRent, 2) });
                 }
 
-                var statusBasis = Math.Round(user.WalletBalance + investmentValue, 2);
+
                 var assets = await InvestmentReserveTotals.ReadAssetsAsync(_context, id, false);
                 var totalAssets = Math.Round(assets!.Total, 2);
 
                 // статус
-                var status = UserFeeHelper.GetStatus(statusBasis);
-                var (baseFee, withRefFee) = UserFeeHelper.GetUserFeePercents(status);
+                var status = assets!.Reserve.Complete ? UserFeeHelper.GetStatus(assets.Total) : (RealEstateInvestment.Enums.UserClubStatus?)null;
+                var (baseFee, withRefFee) = status.HasValue ? ((decimal?, decimal?))UserFeeHelper.GetUserFeePercents(status.Value) : (null, null);
                 bool hasReferrer = await _context.Referrals
-                    .AnyAsync(r => r.InviterUserId == id && r.RewardValidUntil > DateTime.UtcNow);
+                    .AnyAsync(r => r.RefereeUserId == id);
                 var clubFeePercent = hasReferrer ? withRefFee : baseFee;
 
                 return Ok(new
                 {
-                    walletBalance = user.WalletBalance,
-                    investmentValue = Math.Round(investmentValue, 2),
+                    walletBalance = assets.Wallet,
+                    investmentValue = assets.Investments,
                     totalAssets,
                     pendingApplicationsValue = assets.Reserve.Amount,
                     marketValue = assets.Listed,
@@ -496,7 +392,7 @@ namespace RealEstateInvestment.Controllers
                     rentIncomeHistory,   // только аренда
                     combinedHistory,      // equity + rent
 
-                    clubStatus = status.ToString(),
+                    clubStatus = status?.ToString(),
                     hasReferrer,
                     clubFeePercent,
                     baseFeePercent = baseFee,
@@ -723,8 +619,8 @@ namespace RealEstateInvestment.Controllers
                 .Where(i => i.DemoUserId == demoUserId && i.Shares > 0).Include(i => i.Property).ToListAsync();
             var investmentValue = investments.Sum(i => i.Property == null || i.Property.TotalShares <= 0
                 ? 0m : i.Shares * (i.Property.Price / i.Property.TotalShares));
-            var transactions = await _context.DemoUserTransactions.AsNoTracking()
-                .Where(t => t.DemoUserId == demoUserId).OrderBy(t => t.Timestamp).ToListAsync();
+            var history = await DemoWalletHistory.ReadAsync(_context, demoUserId);
+            var transactions = history.Entries;
             var assetMap = new SortedDictionary<string, decimal>();
             var equityMap = new SortedDictionary<string, decimal>();
             var rentMap = new SortedDictionary<string, decimal>();
@@ -751,20 +647,20 @@ namespace RealEstateInvestment.Controllers
                 if (rentMap.TryGetValue(date, out var ri)) lastRent = ri;
                 combinedHistory.Add(new { date, total = Math.Round(lastEquity + lastRent, 2) });
             }
-            var statusBasis = Math.Round(user.WalletBalance + investmentValue, 2);
+
             var assets = await InvestmentReserveTotals.ReadAssetsAsync(_context, demoUserId, true);
             var totalAssets = Math.Round(assets!.Total, 2);
-            var status = UserFeeHelper.GetStatus(statusBasis);
-            var (baseFee, withRefFee) = UserFeeHelper.GetUserFeePercents(status);
+            var status = assets!.Reserve.Complete ? UserFeeHelper.GetStatus(assets.Total) : (RealEstateInvestment.Enums.UserClubStatus?)null;
+            var (baseFee, withRefFee) = status.HasValue ? ((decimal?, decimal?))UserFeeHelper.GetUserFeePercents(status.Value) : (null, null);
             return Ok(new
             {
-                walletBalance = user.WalletBalance,
-                investmentValue = Math.Round(investmentValue, 2),
+                walletBalance = assets.Wallet,
+                investmentValue = assets.Investments,
                 totalAssets, pendingApplicationsValue = assets.Reserve.Amount, marketValue = assets.Listed,
-                reserveComplete = assets.Reserve.Complete,
+                reserveComplete = assets.Reserve.Complete, historyComplete = history.Complete,
                 rentalIncome = Math.Round(totalRent, 2),
                 assetHistory, equityHistory, rentIncomeHistory, combinedHistory,
-                clubStatus = status.ToString(), hasReferrer = false, clubFeePercent = baseFee,
+                clubStatus = status?.ToString(), hasReferrer = false, clubFeePercent = baseFee,
                 baseFeePercent = baseFee, referralFeePercent = withRefFee
             });
         }

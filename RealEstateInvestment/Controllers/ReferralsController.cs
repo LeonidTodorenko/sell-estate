@@ -51,6 +51,7 @@ namespace RealEstateInvestment.Controllers
             if (string.IsNullOrWhiteSpace(email))
                 return BadRequest(new { message = "Email required" });
 
+            await using var transaction = await _db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
             // === DAILY LIMIT CHECK ===
             var today = DateTime.UtcNow.Date;
             var invitesToday = await _db.ReferralInvites
@@ -76,7 +77,9 @@ namespace RealEstateInvestment.Controllers
 
             // 2) Считаем totalAssets так же, как в GetTotalAssets
             //    (можно вынести в общий сервис, но пока просто продублируем идею)
-            decimal totalAssets = await CalculateTotalAssets(inviterId);
+            decimal totalAssets;
+            try { totalAssets = await CalculateTotalAssets(inviterId); }
+            catch (IncompleteAssetsException ex) { return Conflict(new { message = ex.Message }); }
 
             if (totalAssets < 10_000m)
                 return BadRequest(new { message = "Minimum total assets of 10 000 USD required to generate referral code." });
@@ -126,15 +129,6 @@ namespace RealEstateInvestment.Controllers
             var appBase = _cfg["App:PublicBaseUrl"] ?? "https://sell-estate.onrender.com"; // todo check
             var registerLink = $"https://todtech.ru/invite.html?code={Uri.EscapeDataString(code)}";  // todo $"{appBase}/register?ref={Uri.EscapeDataString(code)}";
 
-            await _email.SendEmailAsync(
-               email,
-                "You're invited!",
-                $@"<p>You were invited to RealEstate app.</p>
-           <p><b>Referral code:</b> {code}</p>
-           <p><a href=""{registerLink}"">Register with this link</a></p>
-           <p>The code is valid until {invite.ExpiresAt:yyyy-MM-dd HH:mm} UTC.</p>"
-            );
-
             _db.ActionLogs.Add(new ActionLog
             {
                 UserId = inviterId,
@@ -143,6 +137,16 @@ namespace RealEstateInvestment.Controllers
             });
 
             await _db.SaveChangesAsync();
+            await transaction.CommitAsync();
+
+            await _email.SendEmailAsync(
+               email,
+                "You're invited!",
+                $@"<p>You were invited to RealEstate app.</p>
+           <p><b>Referral code:</b> {code}</p>
+           <p><a href=""{registerLink}"">Register with this link</a></p>
+           <p>The code is valid until {invite.ExpiresAt:yyyy-MM-dd HH:mm} UTC.</p>"
+            );
 
             _log.LogInformation("Referral invite for {Email}: code={Code}", email, code);
 
@@ -233,7 +237,7 @@ namespace RealEstateInvestment.Controllers
 
         private async Task<decimal> CalculateTotalAssets(Guid userId)
         {
-            return (await InvestmentReserveTotals.ReadAssetsAsync(_db, userId, false))?.Total ?? 0m;
+            return await InvestmentReserveTotals.RequireAsync(_db, userId);
         }
     }
 }

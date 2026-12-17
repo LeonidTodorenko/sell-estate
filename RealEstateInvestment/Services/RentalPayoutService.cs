@@ -62,7 +62,10 @@ namespace RealEstateInvestment.Services
             var feeRates = new Dictionary<Guid, decimal>();
             foreach (var investor in investors.Values.Where(u => u.Id != companyId))
             {
-                var status = UserFeeHelper.GetStatus(await CalculateTotalAssets(investor));
+                decimal total;
+                try { total = await CalculateTotalAssets(investor); }
+                catch (IncompleteAssetsException ex) { return new ConflictObjectResult(new { message = ex.Message }); }
+                var status = UserFeeHelper.GetStatus(total);
                 var (baseRate, referralRate) = UserFeeHelper.GetUserFeePercents(status);
                 feeRates[investor.Id] = referrals.Contains(investor.Id) ? referralRate : baseRate;
             }
@@ -160,58 +163,7 @@ namespace RealEstateInvestment.Services
 
         private static BadRequestObjectResult BadRequest(string message) => new(new { message });
 
-        private async Task<decimal> CalculateTotalAssets(User user)
-        {
-            var userId = user.Id;
-
-            // investments
-            var totalInvested = await (
-                from i in _context.Investments
-                join p in _context.Properties on i.PropertyId equals p.Id
-                where i.UserId == userId && i.Shares > 0
-                select new
-                {
-                    i.Shares,
-                    p.Price,
-                    p.TotalShares,
-                    ShareValue = p.Price / p.TotalShares
-                }
-            ).ToListAsync();
-
-            decimal investmentValue = totalInvested.Sum(x => x.ShareValue * x.Shares);
-
-            // applications
-            var pendingApplications = await (
-                from a in _context.InvestmentApplications
-                join p in _context.Properties on a.PropertyId equals p.Id
-                where a.UserId == userId && a.Status == "pending"
-                select new
-                {
-                    a.RequestedShares,
-                    ShareValue = p.Price / p.TotalShares
-                }
-            ).ToListAsync();
-
-            decimal pendingApplicationsValue = pendingApplications.Sum(x => x.ShareValue * x.RequestedShares);
-
-            // offers on market
-            var marketOffers = await (
-                from o in _context.ShareOffers
-                join p in _context.Properties on o.PropertyId equals p.Id
-                where o.SellerId == userId && o.IsActive
-                select new
-                {
-                    o.SharesForSale,
-                    ShareValue = p.Price / p.TotalShares
-                }
-            ).ToListAsync();
-
-            decimal marketValue = marketOffers.Sum(x => x.ShareValue * x.SharesForSale);
-
-            decimal wallet = user.WalletBalance;
-
-            decimal totalAssets = wallet + investmentValue + pendingApplicationsValue + marketValue;
-            return totalAssets;
-        }
+        private Task<decimal> CalculateTotalAssets(User user) =>
+            InvestmentReserveTotals.RequireAsync(_context, user.Id);
     }
 }

@@ -101,8 +101,8 @@ public sealed class FinancialReviewW4Tests
         Assert.DoesNotContain(flow.GetProperty("inflows").EnumerateArray(), x => x.GetProperty("type").GetString() == "RentIncome");
         h.Login(h.Demo, demo: true);
         var demo = await h.Client.GetFromJsonAsync<JsonElement>($"/api/users/{h.Demo}/total-assets");
-        Assert.Equal(17m, demo.GetProperty("pendingApplicationsValue").GetDecimal());
-        Assert.True(demo.GetProperty("reserveComplete").GetBoolean());
+        Assert.Equal(0m, demo.GetProperty("pendingApplicationsValue").GetDecimal());
+        Assert.False(demo.GetProperty("reserveComplete").GetBoolean());
         var demoFlow = await h.Client.GetFromJsonAsync<JsonElement>("/api/personal-cash-flow");
         Assert.Empty(demoFlow.GetProperty("inflows").EnumerateArray());
     }

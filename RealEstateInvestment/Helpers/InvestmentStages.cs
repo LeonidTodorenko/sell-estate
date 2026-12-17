@@ -21,7 +21,7 @@ internal static class InvestmentStages
     {
         var allocated = await db.DemoInvestments.Where(x => x.PropertyId == property.Id).SumAsync(x => (int?)x.Shares) ?? 0;
         var pending = await db.DemoInvestmentApplications
-            .Where(x => x.PropertyId == property.Id && x.Status == "pending")
+            .Where(x => x.PropertyId == property.Id && (x.Status == "pending" || x.Status == "carried"))
             .SumAsync(x => (int?)x.RequestedShares) ?? 0;
         // Active offers are already removed from DemoInvestments when listed, so add them back
         // to allocated ownership; they must not create artificial free capacity.

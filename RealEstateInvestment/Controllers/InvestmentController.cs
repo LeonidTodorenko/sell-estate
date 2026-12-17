@@ -260,16 +260,19 @@ namespace RealEstateInvestment.Controllers
             var isFirstStep = activeStep != null && activeStep.Id == steps[0].Id;
             demoUser.WalletBalance -= expectedAmount;
 
+            Guid? demoSourceId = null;
             if (isFirstStep)
             {
                 var hasPriority = expectedAmount >= steps[0].Total && !await _context.DemoInvestmentApplications
                     .AnyAsync(x => x.PropertyId == property.Id && x.Status == "pending" && x.IsPriority);
-                _context.DemoInvestmentApplications.Add(new DemoInvestmentApplication
+                var application = new DemoInvestmentApplication
                 {
                     DemoUserId = demoUserId, PropertyId = property.Id,
                     RequestedAmount = expectedAmount, RequestedShares = req.RequestedShares,
                     StepNumber = steps.IndexOf(accountingStep) + 1, IsPriority = hasPriority, Status = "pending", CreatedAt = now
-                });
+                };
+                _context.DemoInvestmentApplications.Add(application);
+                demoSourceId = application.Id;
             }
             else
             {
@@ -291,7 +294,7 @@ namespace RealEstateInvestment.Controllers
                 Shares = req.RequestedShares, PropertyId = property.Id, PropertyTitle = property.Title,
                 Timestamp = now, Notes = operationContext
             });
-            _context.DemoActionLogs.Add(new DemoActionLog { DemoUserId = demoUserId, Action = "ApplicateForInvestment", Details = System.Text.Json.JsonSerializer.Serialize(new { transactionId = journalId, affectedUser = demoUserId, propertyId = property.Id, shares = req.RequestedShares, amount = expectedAmount, stepNumber = req.StepNumber }) });
+            _context.DemoActionLogs.Add(new DemoActionLog { DemoUserId = demoUserId, Action = "ApplicateForInvestment", Details = System.Text.Json.JsonSerializer.Serialize(new { sourceId = demoSourceId, transactionId = journalId, affectedUser = demoUserId, propertyId = property.Id, shares = req.RequestedShares, amount = expectedAmount, stepNumber = req.StepNumber }) });
             demoUser.LastActiveAt = now;
             await _context.SaveChangesAsync();
             await transaction.CommitAsync();

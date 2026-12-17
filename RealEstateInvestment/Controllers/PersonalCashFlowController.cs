@@ -20,12 +20,12 @@ public sealed class PersonalCashFlowController(AppDbContext db) : ControllerBase
         var owner = User.GetUserId();
         var now = DateTime.UtcNow;
         var from = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc).AddMonths(-11);
-        var entries = User.IsDemo()
-            ? await db.DemoUserTransactions.AsNoTracking().Where(t => t.DemoUserId == owner && t.Timestamp >= from && t.Timestamp <= now)
-                .Select(t => new { t.Type, t.Amount }).ToListAsync(ct)
+        var history = User.IsDemo() ? await DemoWalletHistory.ReadAsync(db, owner, ct) : null;
+        var entries = history != null
+            ? history.Entries.Where(t => t.Timestamp >= from && t.Timestamp <= now).Select(t => new { t.Type, t.Amount }).ToList()
             : await db.UserTransactions.AsNoTracking().Where(t => t.UserId == owner && t.Timestamp >= from && t.Timestamp <= now)
                 .Select(t => new { t.Type, t.Amount }).ToListAsync(ct);
-        var complete = entries.All(t => WalletTransactionDirection.Delta(t.Type, t.Amount).HasValue);
+        var complete = (history?.Complete ?? true) && entries.All(t => WalletTransactionDirection.Delta(t.Type, t.Amount).HasValue);
         var groups = entries.Where(t => WalletTransactionDirection.Delta(t.Type, t.Amount).HasValue).GroupBy(t => t.Type)
             .ToDictionary(g => g.Key, g => g.Sum(t => t.Amount));
         return Ok(new { demo = User.IsDemo(), currency = "USD", from, through = now, complete,

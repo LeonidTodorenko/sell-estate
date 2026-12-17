@@ -120,14 +120,16 @@ internal sealed class PersonalFinanceReader(AppDbContext db, ClaimsPrincipal pri
                 + Details(lines), now, "OwnersClub Share offers");
         }
 
-        var invested = holdings.Sum(x => Value(x.Price, x.Capacity, x.Shares));
-        var reserve = await InvestmentReserveTotals.ReadAsync(db, owner, demo, ct);
-        var pending = reserve.Amount;
-        var totalAssets = Money(balance + invested + pending + listed);
-        var unknown = !reserve.Complete || holdings.Any(x => x.Capacity <= 0) || offers.Any(x => x.Capacity <= 0);
+        var assets = await InvestmentReserveTotals.ReadAssetsAsync(db, owner, demo, ct);
+        if (assets is null) return Answer("balance", L("Account data is unavailable.", "Данные счёта недоступны."), now, "OwnersClub Wallet");
+        var invested = assets.Investments;
+        var listedValue = assets.Listed;
+        var pending = assets.Reserve.Amount;
+        var totalAssets = Money(assets.Total);
+        var unknown = !assets.Reserve.Complete || holdings.Any(x => x.Capacity <= 0) || offers.Any(x => x.Capacity <= 0);
         return Answer("balance", L(
-            $"Total assets at reference prices: {totalAssets}. Wallet: {Money(balance)}; investments: {Money(invested)}; confirmed open reserves: {Money(pending)}; listed shares: {Money(listed)}. Asset values are estimates at property prices.",
-            $"Всего активов по расчётной стоимости: {totalAssets}. Кошелёк: {Money(balance)}; инвестиции: {Money(invested)}; подтверждённые открытые резервы: {Money(pending)}; выставленные доли: {Money(listed)}. Оценка основана на ценах объектов.")
+            $"Total assets at reference prices: {totalAssets}. Wallet: {Money(balance)}; investments: {Money(invested)}; confirmed open reserves: {Money(pending)}; listed shares: {Money(listedValue)}. Asset values are estimates at property prices.",
+            $"Всего активов по расчётной стоимости: {totalAssets}. Кошелёк: {Money(balance)}; инвестиции: {Money(invested)}; подтверждённые открытые резервы: {Money(pending)}; выставленные доли: {Money(listedValue)}. Оценка основана на ценах объектов.")
             + (unknown ? L(" Some positions or reserves could not be verified and are excluded from valuation.",
                 " Из оценки исключены неподтверждённые позиции или резервы.") : ""), now, "OwnersClub Total assets") with
         {
@@ -136,7 +138,7 @@ internal sealed class PersonalFinanceReader(AppDbContext db, ClaimsPrincipal pri
                 new(L("Wallet", "Кошелёк"), balance),
                 new(L("Investments", "Инвестиции"), invested),
                 new(L("Open reserves", "Открытые резервы"), pending),
-                new(L("Listed shares", "Выставленные доли"), listed),
+                new(L("Listed shares", "Выставленные доли"), listedValue),
             ])
         };
     }
@@ -214,12 +216,7 @@ internal sealed class PersonalFinanceReader(AppDbContext db, ClaimsPrincipal pri
         var available = (long)property.AvailableShares;
         if (demo)
         {
-            var allocated = await db.DemoInvestments.Where(x => x.PropertyId == property.Id).SumAsync(x => (long)x.Shares, ct);
-            var pending = await db.DemoInvestmentApplications.Where(x => x.PropertyId == property.Id && x.Status == "pending")
-                .SumAsync(x => (long)x.RequestedShares, ct);
-            var offered = await db.DemoShareOffers.Where(x => x.PropertyId == property.Id && x.IsActive)
-                .SumAsync(x => (long)x.SharesForSale, ct);
-            available = Math.Max(0, property.TotalShares - allocated - pending - offered);
+            available = await InvestmentStages.DemoAvailableSharesAsync(db, property);
         }
 
         var price = property.Price / property.TotalShares;
