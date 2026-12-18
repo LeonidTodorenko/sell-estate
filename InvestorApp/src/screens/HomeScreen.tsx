@@ -1,4 +1,5 @@
 import AssetAllocation from '../components/AssetAllocation';
+import { financialDisplay, homeCopy, isRussianLocale } from '../services/homeFinancialState';
 import React, { useState, useCallback, useMemo } from 'react';
 import {
   View,
@@ -108,7 +109,9 @@ type AssetStats = {
   equityHistory: HistoryPoint[];
   rentIncomeHistory: HistoryPoint[];
   combinedHistory: HistoryPoint[];
-  clubStatus?: string;
+  historyComplete?: boolean;
+  reserveComplete?: boolean;
+  clubStatus?: string | null;
   hasReferrer?: boolean;
   clubFeePercent?: number;
   baseFeePercent?: number;
@@ -135,6 +138,8 @@ type HomeData = {
   investmentImagesMap: Record<string, PropertyImage[]>;
   stats: AssetStats | null;
   clubInfo: ClubInfo | null;
+  clubRequestFailed: boolean;
+  statsRequestFailed: boolean;
   isDemo: boolean;
   demoCode: string | null;
 };
@@ -184,7 +189,7 @@ function getClubBadge(status?: string) {
     case 'VIP':
       return { text: 'VI', bg: '#6EE7D8', textColor: '#18382c', label: 'VIP' };
     default:
-      return { text: 'EP', bg: '#60A5FA', textColor: '#FFFFFF', label: 'Explorer' };
+      return { text: '—', bg: '#64748B', textColor: '#FFFFFF', label: '' };
   }
 }
 
@@ -403,8 +408,8 @@ async function fetchHomeData(): Promise<HomeData | null> {
     api.get(`/messages/unread-count/${u.userId}`, { silentLoading: true } as any).catch(() => ({ data: { count: 0 } })),
     fetchPropertiesWithExtras(20, true).catch(() => []),
     api.get(`/investments/with-aggregated/${u.userId}`, { silentLoading: true } as any).catch(() => ({ data: [] })),
-    api.get(`/users/${u.userId}/assets-summary`, { silentLoading: true } as any).catch(() => ({ data: null })),
-    api.get(`/share-offers/${u.userId}/club-info`, { silentLoading: true } as any).catch(() => ({ data: null })),
+    api.get(`/users/${u.userId}/assets-summary`, { silentLoading: true } as any).catch(() => ({ data: null, failed: true })),
+    api.get(`/share-offers/${u.userId}/club-info`, { silentLoading: true } as any).catch(() => ({ data: null, failed: true })),
     api.get(`/share-offers/active`, { silentLoading: true } as any).catch(() => ({ data: [] })),
   ]);
 
@@ -484,6 +489,8 @@ async function fetchHomeData(): Promise<HomeData | null> {
     investmentImagesMap,
     stats: statsRes?.data ?? null,
     clubInfo: clubInfoRes?.data ?? null,
+    clubRequestFailed: 'failed' in clubInfoRes && clubInfoRes.failed === true,
+    statsRequestFailed: 'failed' in statsRes && statsRes.failed === true,
     isDemo: u.isDemo === true || u.user?.isDemo === true,
     demoCode: u.demoCode ?? u.user?.demoCode ?? null,
   };
@@ -693,7 +700,8 @@ const clubInfo = homeData?.clubInfo ?? null;
   }, [totals]);
 
   const combinedChart = useMemo(() => {
-  if (!stats?.combinedHistory?.length) return null;
+  if (!stats?.combinedHistory?.length || stats.historyComplete === false ||
+      (homeData?.isDemo && stats.historyComplete !== true)) return null;
 
   const filteredHistory = filterHistoryByRange(stats.combinedHistory, chartRange);
   if (!filteredHistory.length) return null;
@@ -715,10 +723,18 @@ const clubInfo = homeData?.clubInfo ?? null;
     labels: shortened.map((p) => formatLabel(p.date)),
     datasets: [{ data: shortened.map((p) => p.total) }],
   };
-}, [stats, chartRange]);
+}, [stats, chartRange, homeData?.isDemo]);
 
   const chartWidth = Dimensions.get('window').width - theme.spacing.lg * 2 - theme.spacing.md * 2;
-  const badge = getClubBadge(clubInfo?.status);
+  const russian = isRussianLocale(Intl.DateTimeFormat().resolvedOptions().locale);
+  const copy = homeCopy(russian);
+  const display = financialDisplay({
+    reserveComplete: totals?.reserveComplete === false ? false : totals?.allocationAvailable ? true : undefined, status: stats?.clubStatus,
+    fee: stats?.clubFeePercent, historyComplete: stats?.historyComplete,
+    historyAvailable: !!stats, historyRequestFailed: !!homeData?.statsRequestFailed, demo: !!homeData?.isDemo,
+    clubRequestFailed: !!homeData?.clubRequestFailed || !!homeData?.statsRequestFailed,
+  });
+  const badge = getClubBadge(display.status ?? undefined);
 
   if (isLoading && !homeData) {
   return <ScreenLoader />;
@@ -773,7 +789,8 @@ const clubInfo = homeData?.clubInfo ?? null;
 
             <View style={styles.headerLeft}>
              <Text style={styles.headerName}>Hi, {userFullName || 'User'}</Text>
-  <Text style={styles.headerWelcome}>{badge.label}</Text>
+  <Text style={styles.headerWelcome}>{badge.label ? (russian ? ({ Explorer: 'Исследователь', Expert: 'Эксперт', Visionary: 'Визионер', VIP: 'VIP' }[badge.label] ?? badge.label) : badge.label) :
+    display.clubState === 'error' ? copy.error : copy.unknown}</Text>
             </View>
           </View>
 
@@ -795,9 +812,11 @@ const clubInfo = homeData?.clubInfo ?? null;
           <Text style={styles.topTitle}>Total Assets</Text>
 
           <Text style={styles.topAmount}>
-            {totals ? money(totals.totalAssets) : '—'}
+            {totals && display.assetsComplete ? money(totals.totalAssets) : '—'}
           </Text>
 
+          {!display.assetsComplete && <Text style={styles.topHint}>{totals?.reserveComplete === false ? copy.incomplete : copy.unavailable}</Text>}
+          {display.fee !== null && <Text style={styles.topHint}>{copy.fee}: {(display.fee * 100).toFixed(1)}%</Text>}
           {!!monthlyHint && <Text style={styles.topHint}>{monthlyHint}</Text>}
 
           <View style={{ height: theme.spacing.md }} />
@@ -821,7 +840,7 @@ const clubInfo = homeData?.clubInfo ?? null;
             <Row
               iconSource={transitIcon}
               label="In transit"
-              value={totals ? money(totals.pendingApplicationsValue) : '—'}
+              value={totals && display.assetsComplete ? money(totals.pendingApplicationsValue) : '—'}
             />
           </View>
 
@@ -965,21 +984,21 @@ const clubInfo = homeData?.clubInfo ?? null;
         onSeeAll={() => navigation.navigate('MyFinance')}
       />
 
-      {totals && <AssetAllocation title="Asset structure"
-        description={totals.reserveComplete === false ? 'Some open reserves could not be verified. Total assets are incomplete.' :
-          'Current values in USD. The wallet includes credited rental payouts.'}
+      {totals && <AssetAllocation title={russian ? 'Структура активов' : 'Asset structure'}
+        russian={russian} description={!display.assetsComplete ? copy.incomplete :
+          (russian ? 'Текущая стоимость в долларах. Кошелёк включает зачисленную аренду.' : 'Current values in USD. The wallet includes credited rental payouts.')}
         items={totals.allocationAvailable ? [
-          { label: 'Wallet', value: totals.walletBalance },
-          { label: 'Investments', value: totals.investmentValue },
-          { label: 'Open reserves', value: totals.pendingApplicationsValue },
-          { label: 'Marketplace', value: totals.marketValue },
+          { label: russian ? 'Кошелёк' : 'Wallet', value: totals.walletBalance },
+          { label: russian ? 'Инвестиции' : 'Investments', value: totals.investmentValue },
+          { label: russian ? 'Открытые резервы' : 'Open reserves', value: totals.pendingApplicationsValue },
+          { label: russian ? 'Маркетплейс' : 'Marketplace', value: totals.marketValue },
         ] : []}/>}
       <View style={styles.chartCard}>
   <View style={styles.chartTopRow}>
     <View>
       <Text style={styles.chartCardTitle}>Overall Growth</Text>
       <Text style={styles.chartCardAmount}>
-        {stats ? money(stats.totalAssets ?? 0) : '—'}
+        {stats && display.assetsComplete ? money(stats.totalAssets) : '—'}
       </Text>
     </View>
 
@@ -990,6 +1009,7 @@ const clubInfo = homeData?.clubInfo ?? null;
     )}
   </View>
 
+  {display.historyState !== 'ready' && <Text style={styles.chartIncomeHint}>{display.historyState === 'incomplete' ? copy.history : display.historyState === 'error' ? copy.error : copy.historyUnavailable}</Text>}
   {combinedChart ? (
     <>
     <LineChart

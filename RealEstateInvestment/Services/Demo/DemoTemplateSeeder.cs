@@ -3,6 +3,7 @@ using RealEstateInvestment.Data;
 using RealEstateInvestment.Enums;
 using RealEstateInvestment.Helpers;
 using RealEstateInvestment.Models;
+using System.Text.Json;
 
 namespace RealEstateInvestment.Services.Demo;
 
@@ -25,7 +26,9 @@ public sealed class DemoTemplateSeeder : IDemoTemplateSeeder
         if (existing is not null) return existing;
 
         var properties = await _db.Properties.AsNoTracking()
-            .OrderByDescending(x => x.Status == "available")
+            .Where(x => x.TotalShares >= 2 && x.Price >= x.TotalShares * 0.01m && x.Status != "declined")
+            .OrderByDescending(x => x.MonthlyRentalIncome > 0)
+            .ThenByDescending(x => x.Status == "available")
             .ThenBy(x => x.CreatedAt)
             .Take(DemoTemplateDefaults.PropertyCount)
             .ToListAsync(cancellationToken);
@@ -60,84 +63,104 @@ public sealed class DemoTemplateSeeder : IDemoTemplateSeeder
 
         var investments = properties.Select((property, index) => new DemoInvestment
         {
-            DemoUserId = template.Id,
-            PropertyId = property.Id,
-            Shares = DemoTemplateDefaults.InvestmentShares[index],
-            InvestedAmount = SharePrice(property) * DemoTemplateDefaults.InvestmentShares[index],
-            CreatedAt = now.AddMonths(-(index + 1))
+            DemoUserId = template.Id, PropertyId = property.Id,
+            Shares = Math.Min(DemoTemplateDefaults.InvestmentShares[index], property.TotalShares - (index == properties.Count - 1 ? 1 : 0)),
+            InvestedAmount = Math.Round(SharePrice(property) * Math.Min(DemoTemplateDefaults.InvestmentShares[index], property.TotalShares - (index == properties.Count - 1 ? 1 : 0)), 2),
+            CreatedAt = template.CreatedAt.AddDays(index + 1)
         }).ToList();
-        _db.DemoInvestments.AddRange(investments);
-
+        var investedCost = investments.Sum(x => x.InvestedAmount);
+        var pendingProperty = properties[^1];
+        var pendingShares = Math.Min(pendingProperty.TotalShares - investments[^1].Shares, Math.Max(1, DemoTemplateDefaults.InvestmentShares[properties.Count - 1] / 2));
+        var reserveAmount = Math.Round(SharePrice(pendingProperty) * pendingShares, 2);
+        var primary = properties[0];
+        var rentPerMonth = primary.MonthlyRentalIncome > 0
+            ? primary.MonthlyRentalIncome / primary.TotalShares * investments[0].Shares : 0m;
+        var deposit = DemoTemplateDefaults.StartingWalletBalance + investedCost + reserveAmount;
         _db.DemoUserTransactions.Add(new DemoUserTransaction
         {
-            DemoUserId = template.Id,
-            Type = TransactionType.Deposit,
-            Amount = DemoTemplateDefaults.StartingWalletBalance + investments.Sum(x => x.InvestedAmount),
-            Timestamp = now.AddMonths(-4),
-            Notes = "Initial demo funds"
+            DemoUserId = template.Id, Type = TransactionType.Deposit, Amount = deposit,
+            Timestamp = template.CreatedAt, Notes = "Initial demo funds"
         });
+        _db.DemoInvestments.AddRange(investments);
         _db.DemoUserTransactions.AddRange(investments.Select((investment, index) => new DemoUserTransaction
         {
             DemoUserId = template.Id, Type = TransactionType.Investment,
-            Amount = -investment.InvestedAmount, Shares = investment.Shares,
-            PropertyId = investment.PropertyId, PropertyTitle = properties[index].Location,
+            Amount = investment.InvestedAmount, Shares = investment.Shares,
+            PropertyId = investment.PropertyId, PropertyTitle = properties[index].Title,
             Timestamp = investment.CreatedAt, Notes = "Demo investment confirmed"
         }));
 
-        var primary = properties[0];
+        decimal receivedRent = 0m;
+        var rents = new List<(DateTime Date, decimal Amount)>();
         for (var month = 3; month >= 1; month--)
         {
-            var amount = Math.Round(primary.MonthlyRentalIncome * DemoTemplateDefaults.RentalMultipliers[3 - month], 2);
+            var amount = Math.Round(rentPerMonth * DemoTemplateDefaults.RentalMultipliers[3 - month], 2);
             var date = now.AddMonths(-month);
+            if (amount <= 0) continue;
+            rents.Add((date, amount));
+            receivedRent += amount;
             _db.DemoRentalIncomes.Add(new DemoRentalIncome
             {
-                DemoInvestorId = template.Id,
-                PropertyId = primary.Id,
-                Amount = amount,
-                PayoutDate = date,
+                DemoInvestorId = template.Id, PropertyId = primary.Id, Amount = amount, PayoutDate = date,
                 PayoutMonth = new DateTime(date.Year, date.Month, 1, 0, 0, 0, DateTimeKind.Utc)
             });
             _db.DemoUserTransactions.Add(new DemoUserTransaction
             {
                 DemoUserId = template.Id, Type = TransactionType.RentIncome, Amount = amount,
-                PropertyId = primary.Id, PropertyTitle = primary.Location,
-                Timestamp = date, Notes = "Demo rental income"
+                PropertyId = primary.Id, PropertyTitle = primary.Title, Timestamp = date, Notes = "Demo rental income"
             });
         }
 
-        var investmentValue = investments.Sum(x => x.InvestedAmount);
-        var seededRent = Enumerable.Range(0, 3)
-            .Sum(index => Math.Round(primary.MonthlyRentalIncome * DemoTemplateDefaults.RentalMultipliers[index], 2));
-        var openingWallet = DemoTemplateDefaults.StartingWalletBalance - seededRent;
-        var runningRent = 0m;
+        var application = new DemoInvestmentApplication
+        {
+            DemoUserId = template.Id, PropertyId = pendingProperty.Id, RequestedShares = pendingShares,
+            RequestedAmount = reserveAmount, Status = "pending", StepNumber = 1, CreatedAt = now.AddDays(-3)
+        };
+        var debit = new DemoUserTransaction
+        {
+            DemoUserId = template.Id, Type = TransactionType.Investment, Amount = reserveAmount,
+            Shares = pendingShares, PropertyId = pendingProperty.Id, PropertyTitle = pendingProperty.Title,
+            Timestamp = application.CreatedAt, Notes = "Demo investment reservation"
+        };
+        _db.DemoInvestmentApplications.Add(application);
+        _db.DemoUserTransactions.Add(debit);
+        _db.DemoActionLogs.Add(new DemoActionLog
+        {
+            DemoUserId = template.Id, Action = "ApplicateForInvestment", Timestamp = application.CreatedAt,
+            Details = JsonSerializer.Serialize(new { sourceId = application.Id, transactionId = debit.Id,
+                affectedUser = template.Id, propertyId = pendingProperty.Id, shares = pendingShares, amount = reserveAmount })
+        });
+        template.WalletBalance = deposit - investedCost - reserveAmount + receivedRent;
+
+        var offerInvestment = investments[0];
+        var price = SharePrice(primary);
+        var offerShares = Math.Min(DemoTemplateDefaults.OfferShares, offerInvestment.Shares);
+        var locked = Math.Round(offerInvestment.InvestedAmount * offerShares / offerInvestment.Shares, 2);
+        offerInvestment.Shares -= offerShares;
+        offerInvestment.InvestedAmount -= locked;
+        _db.DemoShareOffers.Add(new DemoShareOffer
+        {
+            DemoSellerId = template.Id, PropertyId = primary.Id, DemoInvestmentId = offerInvestment.Id,
+            SharesForSale = offerShares, LockedInvestedAmount = locked,
+            StartPricePerShare = Math.Round(price * DemoTemplateDefaults.OfferMarkup, 2),
+            BuyoutPricePerShare = Math.Round(price * DemoTemplateDefaults.BuyoutMarkup, 2),
+            ExpirationDate = now.AddDays(21), CreatedAt = now.AddDays(-2), IsActive = true
+        });
+
+        // New snapshots use the cash and positions at the snapshot date. Existing reports are untouched.
         for (var month = 3; month >= 0; month--)
         {
-            if (month < 3)
-                runningRent += Math.Round(primary.MonthlyRentalIncome * DemoTemplateDefaults.RentalMultipliers[2 - month], 2);
-            var reportDate = now.AddMonths(-month);
-            var walletBalance = openingWallet + runningRent;
-            var totalCapital = walletBalance + investmentValue;
+            var date = now.AddMonths(-month);
+            var rent = rents.Where(x => x.Date <= date).Sum(x => x.Amount);
+            var wallet = deposit - investedCost + rent - (application.CreatedAt <= date ? reserveAmount : 0m);
             _db.DemoMonthlyReports.Add(new DemoMonthlyReport
             {
-                DemoUserId = template.Id,
-                ReportMonth = new DateTime(reportDate.Year, reportDate.Month, 1, 0, 0, 0, DateTimeKind.Utc),
-                WalletBalance = walletBalance,
-                InvestmentValue = investmentValue,
-                RentalIncome = runningRent,
-                TotalCapital = totalCapital,
-                CapitalChange = month == 3 ? 0m : Math.Round(primary.MonthlyRentalIncome * DemoTemplateDefaults.RentalMultipliers[2 - month], 2),
-                GeneratedAt = reportDate
+                DemoUserId = template.Id, ReportMonth = new DateTime(date.Year, date.Month, 1, 0, 0, 0, DateTimeKind.Utc),
+                WalletBalance = wallet, InvestmentValue = investedCost, RentalIncome = rent,
+                TotalCapital = wallet + investedCost + (application.CreatedAt <= date ? reserveAmount : 0m),
+                CapitalChange = month == 3 ? 0m : rents.Where(x => x.Date == date).Sum(x => x.Amount), GeneratedAt = date
             });
         }
-
-        var pendingProperty = properties[^1];
-        var pendingShares = Math.Max(1, DemoTemplateDefaults.InvestmentShares[properties.Count - 1] / 2);
-        _db.DemoInvestmentApplications.Add(new DemoInvestmentApplication
-        {
-            DemoUserId = template.Id, PropertyId = pendingProperty.Id,
-            RequestedShares = pendingShares, RequestedAmount = SharePrice(pendingProperty) * pendingShares,
-            Status = "pending", StepNumber = 1, CreatedAt = now.AddDays(-3)
-        });
         _db.DemoKycDocuments.AddRange(Kyc(template.Id, "passport", now.AddMonths(-4)), Kyc(template.Id, "iban", now.AddMonths(-4).AddDays(1)));
         _db.DemoMessages.AddRange(
             Message(template.Id, "Welcome to Demo", "Your sandbox portfolio is ready.", now.AddMonths(-4)),
@@ -145,28 +168,10 @@ public sealed class DemoTemplateSeeder : IDemoTemplateSeeder
             Message(template.Id, "Rental income received", "The latest demo rent was credited.", now.AddMonths(-1)),
             Message(template.Id, "Monthly portfolio report", "Your demo portfolio report is available.", now.AddDays(-2)));
 
-        var offerInvestment = investments[0];
-        var price = SharePrice(primary);
-        var offerShares = Math.Min(DemoTemplateDefaults.OfferShares, offerInvestment.Shares);
-        var offer = new DemoShareOffer
-        {
-            DemoSellerId = template.Id, PropertyId = primary.Id, DemoInvestmentId = offerInvestment.Id,
-            SharesForSale = offerShares, LockedInvestedAmount = price * offerShares,
-            StartPricePerShare = Math.Round(price * DemoTemplateDefaults.OfferMarkup, 2),
-            BuyoutPricePerShare = Math.Round(price * DemoTemplateDefaults.BuyoutMarkup, 2),
-            ExpirationDate = now.AddDays(21), CreatedAt = now.AddDays(-2), IsActive = true
-        };
-        _db.DemoShareOffers.Add(offer);
-        _db.DemoShareOfferBids.Add(new DemoShareOfferBid
-        {
-            DemoOfferId = offer.Id, DemoBidderId = template.Id,
-            BidPricePerShare = Math.Round(price * DemoTemplateDefaults.BidMarkup, 2),
-            Shares = 1, CreatedAt = now.AddDays(-1)
-        });
         _db.DemoActionLogs.Add(new DemoActionLog
         {
             DemoUserId = template.Id, Action = "TemplateSeeded",
-            Details = $"Created from {properties.Count} read-only properties.", Timestamp = now
+            Details = $"W4-Fix3; Created from {properties.Count} read-only properties.", Timestamp = now
         });
 
         await _db.SaveChangesAsync(cancellationToken);

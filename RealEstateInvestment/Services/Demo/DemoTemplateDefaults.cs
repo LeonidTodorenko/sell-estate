@@ -2,10 +2,10 @@ namespace RealEstateInvestment.Services.Demo;
 
 public static class DemoTemplateDefaults
 {
-    public const string TemplateCode = "DEMO-TEMPLATE";
-    public const string TemplateEmail = "demo-template@ownersclub.local";
+    public const string TemplateCode = "DEMO-TEMPLATE-V2";
+    public const string TemplateEmail = "demo-template-v2@ownersclub.local";
     public const string TemplateFullName = "Demo Investor Template";
-    public const string TemplateClientNumber = "DEMO-TPL-001";
+    public const string TemplateClientNumber = "DEMO-TPL-002";
     public const string TemplateSecretWord = "sandbox";
     public const string TemplatePassword = "DemoTemplateOnly!";
     public const string TermsVersion = "demo-v1";

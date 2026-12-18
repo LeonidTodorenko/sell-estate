@@ -931,6 +931,9 @@ namespace RealEstateInvestment.Controllers
         {
             var userId = User.GetUserId();
             var query = _context.DemoShareTransactions.AsNoTracking().Where(x => x.DemoBuyerId == userId || x.DemoSellerId == userId);
+            var resetAt = await _context.DemoActionLogs.AsNoTracking().Where(x => x.DemoUserId == userId && x.Action == "DemoAccountReset")
+                .Select(x => (DateTime?)x.Timestamp).MaxAsync();
+            if (resetAt.HasValue) query = query.Where(x => x.Timestamp >= resetAt.Value);
             if (propertyId.HasValue) query = query.Where(x => x.PropertyId == propertyId);
             if (startDate.HasValue) query = query.Where(x => x.Timestamp >= startDate);
             if (endDate.HasValue) query = query.Where(x => x.Timestamp <= endDate);

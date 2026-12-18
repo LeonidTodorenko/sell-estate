@@ -44,7 +44,8 @@ internal sealed class FinancialTestHost : IDisposable
         {
             var safe = new Npgsql.NpgsqlConnectionStringBuilder(isolatedPostgres);
             var allowed294 = safe.Database == "qa294_isolated" && safe.Port == 15434;
-            if (safe.Host != "127.0.0.1" || (!allowed294 && ((safe.Database != "qa262b_isolated" && safe.Database != "qa292_isolated") || safe.Port != 15433)))
+            var allowedFix3 = safe.Database == "qa_w4fix3_isolated" && safe.Port == 15433;
+            if (safe.Host != "127.0.0.1" || (!allowed294 && !allowedFix3 && ((safe.Database != "qa262b_isolated" && safe.Database != "qa292_isolated") || safe.Port != 15433)))
                 throw new InvalidOperationException("QA requires an explicitly allowed local fixture database");
         }
         connection.Open();
