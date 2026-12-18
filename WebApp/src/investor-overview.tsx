@@ -1,3 +1,4 @@
+import { financeHistoryComplete, financeAssetsComplete } from './chart-data';
 import { PortfolioInsights } from './investment-insights';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -41,11 +42,11 @@ function PortfolioApplications({ session, pendingOnly = false }: { session: Sess
 
 function AccountHistory({ session }: { session: Session }) {
  const history = useResource<FinanceStats>(investorPaths(session).finance);
- return <Resource resource={history}>{data => <><section className="panel"><Metric label="Rental income received to date" value={money(data.rentalIncome)}/><Link to="/rental-income">View rental payouts</Link></section><HistoryChart title="Account activity history" points={data.combinedHistory} description="Recorded account activity from the API. This series includes deposits, purchases, sales, withdrawals and rental income; it is not a historical property valuation or investment return."/></>}</Resource>;
+ return <Resource resource={history}>{data => <><section className="panel"><Metric label="Rental income received to date" value={money(financeHistoryComplete(data, session.isDemo) ? data.rentalIncome : null)}/><Link to="/rental-income">View rental payouts</Link></section><HistoryChart title="Account activity history" points={financeHistoryComplete(data, session.isDemo) && financeAssetsComplete(data, session.isDemo) ? data.combinedHistory : []} description="Recorded account activity from the API. This series includes deposits, purchases, sales, withdrawals and rental income; it is not a historical property valuation or investment return."/></>}</Resource>;
 }
 function ReceivedRent({ session }: { session: Session }) {
  const history = useResource<FinanceStats>(investorPaths(session).finance);
- return <Resource resource={history}>{data => <section className="panel"><Metric label="Rental income received to date · account" value={money(data.rentalIncome)}/><p className="muted">Account-wide recorded rental income. A received payout breakdown by property is not supplied by this summary.</p><Link to="/rental-income">Rental payout history</Link></section>}</Resource>;
+ return <Resource resource={history}>{data => <section className="panel"><Metric label="Rental income received to date · account" value={money(financeHistoryComplete(data, session.isDemo) ? data.rentalIncome : null)}/><p className="muted">Account-wide recorded rental income. A received payout breakdown by property is not supplied by this summary.</p><Link to="/rental-income">Rental payout history</Link></section>}</Resource>;
 }
 
 function DashboardListings() {

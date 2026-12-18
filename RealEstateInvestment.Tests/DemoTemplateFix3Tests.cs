@@ -131,14 +131,43 @@ public sealed class DemoTemplateFix3Tests
             Run(db => Factory(db).CreateFromTemplateAsync(new("Blocked", "blocked@example.invalid", "test-password"))));
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             Run(db => Factory(db).ResetFromTemplateAsync(seller.Id)));
+        var investmentIds = new Guid[3];
+        var offerIds = new Guid[3];
+        h.WithDb(db => {
+            for (var n = 0; n < 3; n++)
+            {
+                var investment = new DemoInvestment { DemoUserId = owners[n], PropertyId = h.PropertyId,
+                    Shares = 10, InvestedAmount = 10000 };
+                investmentIds[n] = investment.Id;
+                var offer = new DemoShareOffer { DemoSellerId = owners[n], PropertyId = h.PropertyId,
+                    DemoInvestmentId = investment.Id, SharesForSale = 2, LockedInvestedAmount = 2000,
+                    StartPricePerShare = 1100, ExpirationDate = DateTime.UtcNow.AddDays(5) };
+                offerIds[n] = offer.Id;
+                db.DemoInvestments.Add(investment);
+                db.DemoShareOffers.Add(offer);
+                db.DemoUserTransactions.Add(new DemoUserTransaction { DemoUserId = owners[n],
+                    PropertyId = h.PropertyId, Type = TransactionType.Investment, Amount = -10000, Shares = 10 });
+                for (var month = 0; month < (n == 1 ? 4 : n == 0 ? 5 : 4); month++)
+                    db.DemoMonthlyReports.Add(new DemoMonthlyReport { DemoUserId = owners[n],
+                        ReportMonth = new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddMonths(month),
+                        WalletBalance = 1000, InvestmentValue = 10000, TotalCapital = 11000 });
+            }
+            db.SaveChanges();
+        });
         var sqlPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../docs/sql/w4-fix3-demo-plan.sql"));
         var sql = await File.ReadAllTextAsync(sqlPath);
-        var start = sql.IndexOf("INSERT INTO fix3_plan VALUES", StringComparison.Ordinal);
-        var end = sql.IndexOf(';', start);
-        Assert.True(start >= 0 && end > start);
-        var rows = Enumerable.Range(0, 3).Select(i =>
-            $"('{appIds[i]}','{owners[i]}','{h.PropertyId}',50,5,1000,'{new[] { "active", "inactive", "template" }[i]}',true)");
-        sql = sql[..start] + "INSERT INTO fix3_plan VALUES " + string.Join(",", rows) + sql[end..];
+        void ReplaceInsert(string marker, IEnumerable<string> rows)
+        {
+            var start = sql.IndexOf(marker, StringComparison.Ordinal);
+            Assert.True(start >= 0);
+            var end = sql.IndexOf(';', start);
+            Assert.True(end > start);
+            sql = sql[..start] + marker + " " + string.Join(",", rows) + sql[end..];
+        }
+        ReplaceInsert("INSERT INTO fix3_plan VALUES", Enumerable.Range(0, 3).Select(n =>
+            $"('{appIds[n]}','{owners[n]}','{h.PropertyId}',50,5,1000,'{new[] { "active", "inactive", "template" }[n]}',true)"));
+        ReplaceInsert("INSERT INTO fix4_listings VALUES", Enumerable.Range(0, 3).Select(n =>
+            $"('{owners[n]}','{investmentIds[n]}','{offerIds[n]}','{h.PropertyId}',10,10000,2,2000,{(n == 0 ? 5 : 4)})"));
         async Task Execute(string command)
         {
             await Run(async db => {
@@ -150,7 +179,11 @@ public sealed class DemoTemplateFix3Tests
             });
         }
         await Execute(sql); // default rollback
-        h.WithDb(db => Assert.All(db.DemoInvestmentApplications.Where(x => appIds.Contains(x.Id)), a => Assert.Equal("pending", a.Status)));
+        h.WithDb(db => {
+            Assert.All(db.DemoInvestmentApplications.Where(x => appIds.Contains(x.Id)), a => Assert.Equal("pending", a.Status));
+            Assert.All(db.DemoInvestments.Where(x => investmentIds.Contains(x.Id)), i => Assert.Equal(10, i.Shares));
+            Assert.All(db.DemoShareOffers.Where(x => offerIds.Contains(x.Id)), o => Assert.True(o.IsActive));
+        });
         var commit = sql.Replace("ROLLBACK;", "COMMIT;", StringComparison.Ordinal);
         await Execute(commit);
         await Execute(commit); // idempotent
@@ -158,8 +191,20 @@ public sealed class DemoTemplateFix3Tests
             Assert.All(db.DemoInvestmentApplications.Where(x => appIds.Contains(x.Id)), a => Assert.Equal("rejected", a.Status));
             Assert.All(db.DemoUsers.Where(x => owners.Contains(x.Id)), u => Assert.Equal(1000m, u.WalletBalance));
             Assert.False(db.DemoUsers.Find(legacyId)!.IsTemplate);
-            Assert.Equal(3, db.DemoActionLogs.Count(x => owners.Contains(x.DemoUserId) && x.Action == "W4Fix3LegacyReservationCancelled"));
-            Assert.Equal(1, db.DemoActionLogs.Count(x => x.DemoUserId == legacyId && x.Action == "W4Fix3LegacyTemplateRetired"));
+            Assert.Equal(3, db.DemoActionLogs.Count(x => owners.Contains(x.DemoUserId) && x.Action == "W4Fix4LegacyReservationCancelled"));
+            Assert.Equal(1, db.DemoActionLogs.Count(x => x.DemoUserId == legacyId && x.Action == "W4Fix4LegacyTemplateRetired"));
+            for (var n = 0; n < 3; n++)
+            {
+                var investment = db.DemoInvestments.Find(investmentIds[n])!;
+                Assert.Equal(n == 2 ? 10 : 8, investment.Shares);
+                Assert.Equal(n == 2 ? 10000m : 8000m, investment.InvestedAmount);
+                Assert.Equal(n != 2, db.DemoShareOffers.Find(offerIds[n])!.IsActive);
+            }
+            Assert.Equal(13, db.DemoMonthlyReports.Count(x => owners.Contains(x.DemoUserId)));
+            var ledger = db.DemoUserTransactions.Where(x => owners.Contains(x.DemoUserId)).ToList();
+            Assert.Equal(3, ledger.Count);
+            Assert.All(ledger, t => { Assert.Equal(-10000m, t.Amount); Assert.Equal(10, t.Shares); });
+            Assert.Equal(2, db.DemoActionLogs.Count(x => owners.Contains(x.DemoUserId) && x.Action == "W4Fix4LegacyListingCorrected"));
             Assert.Equal(1000m, db.Users.Find(h.Actor)!.WalletBalance);
         });
         var replacement = await Run(db => new DemoTemplateSeeder(db, NullLogger<DemoTemplateSeeder>.Instance).EnsureTemplateExistsAsync());

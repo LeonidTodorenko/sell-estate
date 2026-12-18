@@ -1,5 +1,5 @@
 import { AllocationChart, AssetStructure, HistoryChart } from './charts';
-import { monthlyRent } from './chart-data';
+import { monthlyRent, financeHistoryComplete, financeAssetsComplete } from './chart-data';
 import { useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { accountWrite, uploadKyc } from './api';
@@ -13,9 +13,9 @@ function DateFilters({ from, to, setFrom, setTo }: { from: string; to: string; s
 }
 export function Finance({ session }: { session: Session }) {
   const resource = useResource<FinanceStats>(investorPaths(session).finance);
-  return <><Heading title="My Finance" description="Your current balances and financial history."><button onClick={resource.retry}>Refresh</button></Heading><nav className="actions"><Link to="/club">Club status & fees</Link><Link to="/withdrawals">Withdrawal requests</Link><Link to="/top-up">Top up information</Link><Link to="/withdraw">Request withdrawal</Link></nav><Resource resource={resource}>{data => <><div className="metrics"><Metric label="Total assets" value={money(data.reserveComplete === false ? null : data.totalAssets)}/><Metric label="Wallet balance" value={money(data.walletBalance)}/><Metric label="Investment value" value={money(data.investmentValue)}/><Metric label="Rental income to date" value={money(data.rentalIncome)}/></div>{data.reserveComplete === false && <p role="status">Asset data is incomplete.</p>}
-{data.historyComplete === false && <p role="status">History is incomplete.</p>}
-<p className="note">Historical values reflect account activity and may differ from the current value of your portfolio.</p><AssetStructure session={session}/><HistoryChart title="Combined history" points={data.historyComplete === false ? [] : data.combinedHistory}/><HistoryChart title="Equity history (excluding rent)" points={data.historyComplete === false ? [] : data.equityHistory}/><HistoryChart title="Rental income history" points={data.historyComplete === false ? [] : data.rentIncomeHistory}/><Link to="/rental-income">View rental payouts →</Link></>}</Resource></>;
+  return <><Heading title="My Finance" description="Your current balances and financial history."><button onClick={resource.retry}>Refresh</button></Heading><nav className="actions"><Link to="/club">Club status & fees</Link><Link to="/withdrawals">Withdrawal requests</Link><Link to="/top-up">Top up information</Link><Link to="/withdraw">Request withdrawal</Link></nav><Resource resource={resource}>{data => <><div className="metrics"><Metric label="Total assets" value={money(!financeAssetsComplete(data, session.isDemo) ? null : data.totalAssets)}/><Metric label="Wallet balance" value={money(data.walletBalance)}/><Metric label="Investment value" value={money(data.investmentValue)}/><Metric label="Rental income to date" value={money(financeHistoryComplete(data, session.isDemo) ? data.rentalIncome : null)}/></div>{!financeAssetsComplete(data, session.isDemo) && <p role="status">Asset data is incomplete.</p>}
+{!financeHistoryComplete(data, session.isDemo) && <p role="status">History is incomplete.</p>}
+<p className="note">Historical values reflect account activity and may differ from the current value of your portfolio.</p><AssetStructure session={session}/><HistoryChart title="Combined history" points={!financeHistoryComplete(data, session.isDemo) || !financeAssetsComplete(data, session.isDemo) ? [] : data.combinedHistory}/><HistoryChart title="Equity history (excluding rent)" points={!financeHistoryComplete(data, session.isDemo) ? [] : data.equityHistory}/><HistoryChart title="Rental income history" points={!financeHistoryComplete(data, session.isDemo) ? [] : data.rentIncomeHistory}/><Link to="/rental-income">View rental payouts →</Link></>}</Resource></>;
 }
 export function RentalIncome({ session }: { session: Session }) {
   const resource = useResource<RentalEntry[]>(investorPaths(session).rental);

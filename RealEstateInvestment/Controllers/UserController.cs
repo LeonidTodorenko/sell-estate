@@ -383,6 +383,7 @@ namespace RealEstateInvestment.Controllers
                     pendingApplicationsValue = assets.Reserve.Amount,
                     marketValue = assets.Listed,
                     reserveComplete = assets.Reserve.Complete,
+                    historyComplete = transactions.All(tx => WalletTransactionDirection.Delta(tx.Type, tx.Amount).HasValue),
 
                     // агрегаты
                     rentalIncome = Math.Round(totalRentalIncome, 2),

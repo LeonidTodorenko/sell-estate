@@ -35,6 +35,8 @@ import ErrorState from '../components/ErrorState';
 import { RootStackParamList } from '../navigation/AppNavigator';
 import { useQuery } from '@tanstack/react-query';
 import LastUpdated from '../components/LastUpdated';
+import { homeCopy, isRussianLocale } from '../services/homeFinancialState';
+import { usableFinanceHistory, financeHistorySummary, financeCompleteness } from '../services/financeHistory';
 
 interface HistoryPoint {
   date: string;
@@ -42,6 +44,9 @@ interface HistoryPoint {
 }
 
 interface AssetStats {
+  historyComplete?: boolean;
+  reserveComplete?: boolean;
+  demo?: boolean;
   walletBalance: number;
   investmentValue: number;
   totalAssets: number;
@@ -77,7 +82,7 @@ async function fetchFinanceStats(): Promise<AssetStats | null> {
     errorTitle: 'Assets-summary',
   } as any);
 
-  return response.data ?? null;
+  return response.data ? { ...response.data, demo: user.isDemo === true || user.user?.isDemo === true } : null;
 }
 
 const screenWidth = Dimensions.get('window').width;
@@ -248,27 +253,6 @@ function filterHistoryByRentalRange(
   }
 
   return points.filter(p => parseDate(p.date) >= fromDate);
-}
-
-function buildSummary(points: HistoryPoint[]) {
-  if (!points.length) {
-    return {
-      currentValue: 0,
-      deltaValue: 0,
-      deltaPercent: 0,
-    };
-  }
-
-  const first = points[0].total;
-  const last = points[points.length - 1].total;
-  const deltaValue = last - first;
-  const deltaPercent = first > 0 ? (deltaValue / first) * 100 : 0;
-
-  return {
-    currentValue: last,
-    deltaValue,
-    deltaPercent,
-  };
 }
 
 type SimpleLineChartProps = {
@@ -478,9 +462,9 @@ const StatCard = ({
   footer,
 }: {
   title: string;
-  currentValue: number;
-  deltaValue: number;
-  deltaPercent: number;
+  currentValue: number | null;
+  deltaValue: number | null;
+  deltaPercent: number | null;
   children: React.ReactNode;
   footer: React.ReactNode;
 }) => {
@@ -491,7 +475,7 @@ const StatCard = ({
       <View style={styles.cardHeaderRow}>
         <View>
           <Text style={styles.bigValue}>
-            {formatMoney(currentValue)}
+            {currentValue === null ? '—' : formatMoney(currentValue)}
           </Text>
 
           <Text style={styles.currentValueLabel}>
@@ -500,8 +484,8 @@ const StatCard = ({
         </View>
 
         <Text style={styles.deltaValue}>
-          {formatDelta(deltaValue)} (
-          {formatPercent(deltaPercent).replace('+', '')})
+          {deltaValue === null ? '—' : formatDelta(deltaValue)}
+          {deltaPercent !== null && ` (${formatPercent(deltaPercent).replace('+', '')})`}
         </Text>
       </View>
 
@@ -558,60 +542,21 @@ const MyFinanceScreen = () => {
     setPickerTarget,
   ] = useState<'start' | 'end' | null>(null);
 
-  const overallHistory = useMemo(() => {
-    if (!stats?.combinedHistory?.length) {
-      return [];
-    }
-
-    return filterHistoryByRange(
-      stats.combinedHistory,
-      overallRange,
-    );
-  }, [stats, overallRange]);
-
-  const propertyHistory = useMemo(() => {
-    if (!stats?.equityHistory?.length) {
-      return [];
-    }
-
-    return filterHistoryByRange(
-      stats.equityHistory,
-      propertyRange,
-    );
-  }, [stats, propertyRange]);
-
-  const rentalHistory = useMemo(() => {
-    if (!stats?.rentIncomeHistory?.length) {
-      return [];
-    }
-
-    return filterHistoryByRentalRange(
-      stats.rentIncomeHistory,
-      rentalRange,
-      customStart,
-      customEnd,
-    );
-  }, [
-    stats,
-    rentalRange,
-    customStart,
-    customEnd,
-  ]);
-
-  const overallSummary = useMemo(
-    () => buildSummary(overallHistory),
-    [overallHistory],
-  );
-
-  const propertySummary = useMemo(
-    () => buildSummary(propertyHistory),
-    [propertyHistory],
-  );
-
-  const rentalSummary = useMemo(
-    () => buildSummary(rentalHistory),
-    [rentalHistory],
-  );
+  const copy = homeCopy(isRussianLocale(Intl.DateTimeFormat().resolvedOptions().locale));
+  const completeness = financeCompleteness(stats ?? {});
+  const incomplete = !!stats && !completeness.history;
+  const overallSource = usableFinanceHistory(stats?.combinedHistory, completeness.history && completeness.assets);
+  const propertySource = usableFinanceHistory(stats?.equityHistory, !incomplete);
+  const rentalSource = usableFinanceHistory(stats?.rentIncomeHistory, !incomplete);
+  const overallHistory = filterHistoryByRange(overallSource ?? [], overallRange);
+  const propertyHistory = filterHistoryByRange(propertySource ?? [], propertyRange);
+  const rentalHistory = filterHistoryByRentalRange(rentalSource ?? [], rentalRange, customStart, customEnd);
+  const overallSummary = financeHistorySummary(overallHistory);
+  const propertySummary = financeHistorySummary(propertyHistory);
+  const rentalSummary = financeHistorySummary(rentalHistory);
+  const historyNotice = incomplete ? copy.history : null;
+  const overallNotice = historyNotice ?? (stats?.reserveComplete === false ? copy.incomplete : stats?.demo && stats.reserveComplete !== true ? copy.unavailable : null);
+  const seriesNotice = (source: HistoryPoint[] | null) => historyNotice ?? (source === null ? copy.historyUnavailable : null);
 
   const rentalBarData = useMemo(
     () => buildSimpleBars(rentalHistory),
@@ -814,9 +759,8 @@ const MyFinanceScreen = () => {
             }
           >
             <View style={styles.chartWrap}>
-              <SimpleLineChart
-                points={overallHistory}
-              />
+              {overallNotice || overallSource === null ? <Text style={styles.emptyChartText}>{overallNotice ?? copy.historyUnavailable}</Text> :
+                <SimpleLineChart points={overallHistory} />}
             </View>
           </StatCard>
         </AnimatedCard>
@@ -887,7 +831,7 @@ const MyFinanceScreen = () => {
                 },
               ]}
             >
-              {rentalBarData.length > 0 ? (
+              {seriesNotice(rentalSource) ? <Text style={styles.emptyChartText}>{seriesNotice(rentalSource)}</Text> : rentalBarData.length > 0 ? (
                 <View
                   style={
                     styles.customBarChartWrap
@@ -1021,9 +965,8 @@ const MyFinanceScreen = () => {
             }
           >
             <View style={styles.chartWrap}>
-              <SimpleLineChart
-                points={propertyHistory}
-              />
+              {seriesNotice(propertySource) ? <Text style={styles.emptyChartText}>{seriesNotice(propertySource)}</Text> :
+                <SimpleLineChart points={propertyHistory} />}
             </View>
           </StatCard>
         </AnimatedCard>

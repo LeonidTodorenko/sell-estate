@@ -43,3 +43,12 @@ export function assetStructureAvailable(data: { walletBalance?: number; investme
     parts.every((value): value is number => typeof value === 'number' && Number.isFinite(value)) &&
     Math.abs((parts as number[]).reduce((sum, value) => sum + value, 0) - data.totalAssets) < 0.01;
 }
+
+// Demo responses must explicitly confirm completeness.
+export function financeHistoryComplete(data: { historyComplete?: boolean }, demo: boolean) {
+  return data.historyComplete !== false && (!demo || data.historyComplete === true);
+}
+
+export function financeAssetsComplete(data: { reserveComplete?: boolean }, demo: boolean) {
+  return data.reserveComplete !== false && (!demo || data.reserveComplete === true);
+}

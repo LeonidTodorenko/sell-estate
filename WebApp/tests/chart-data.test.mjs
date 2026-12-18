@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assetStructureAvailable, cleanHistory, rangeHistory, monthlyRent, validAllocation } from '../src/chart-data.ts';
+import { financeHistoryComplete, financeAssetsComplete, assetStructureAvailable, cleanHistory, rangeHistory, monthlyRent, validAllocation } from '../src/chart-data.ts';
 
 test('history is sorted without mutation; malformed observations are excluded', () => {
   const input = [{ date: '2026-10-01', total: -5 }, { date: 'bad', total: 4 }, { date: '2026-01-01', total: 0 }, { date: '2026-09-01', total: NaN }];
@@ -28,4 +28,14 @@ test('asset chart requires a complete breakdown matching the server total', () =
   assert.equal(assetStructureAvailable({ ...data, reserveComplete: false }), false);
   assert.equal(assetStructureAvailable({ ...data, totalAssets: 120 }), false);
   assert.equal(assetStructureAvailable({ ...data, marketValue: undefined }), false);
+});
+
+test('finance completeness rejects missing Demo flags and explicit incomplete values', () => {
+  assert.equal(financeHistoryComplete({}, true), false);
+  assert.equal(financeAssetsComplete({}, true), false);
+  assert.equal(financeHistoryComplete({ historyComplete: false }, false), false);
+  assert.equal(financeAssetsComplete({ reserveComplete: false }, false), false);
+  assert.equal(financeHistoryComplete({ historyComplete: true }, true), true);
+  assert.equal(financeAssetsComplete({ reserveComplete: true }, true), true);
+  assert.equal(financeHistoryComplete({}, false), true);
 });

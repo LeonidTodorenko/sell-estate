@@ -1,3 +1,4 @@
+import { financeHistoryComplete, financeAssetsComplete } from './chart-data';
 import { useId, useState } from 'react';
 import { money } from './format';
 import { Empty, Resource, useResource } from './ui';
@@ -89,7 +90,7 @@ export function AllocationChart({ title, items, description, russian = false }: 
 
 export function DashboardHistory({ session }: { session: Session }) {
   const history = useResource<FinanceStats>(investorPaths(session).finance);
-  return <Resource resource={history}>{data => <HistoryChart title="Total Assets · History" points={data.combinedHistory} description="Combined equity and rental income history, as in the mobile app. Current totals above use today's asset valuation."/>}</Resource>;
+  return <Resource resource={history}>{data => <HistoryChart title="Total Assets · History" points={financeHistoryComplete(data, session.isDemo) && financeAssetsComplete(data, session.isDemo) ? data.combinedHistory : []} description="Combined equity and rental income history, as in the mobile app. Current totals above use today's asset valuation."/>}</Resource>;
 }
 
 export function AssetStructure({ session }: { session: Session }) {
