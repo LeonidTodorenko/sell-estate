@@ -106,7 +106,7 @@ const [imageIndex, setImageIndex] = useState(0);
         {typeof property.monthlyRentalIncome === 'number' && <View style={styles.row}><Text style={styles.copy}>Configured monthly rent</Text>
           <Text style={styles.value}>{money(property.monthlyRentalIncome)}</Text></View>}
         {Number.isFinite(completion) && <View style={styles.row}><Text style={styles.copy}>Expected completion</Text>
-          <Text style={styles.value}>{new Date(completion).toLocaleDateString()}</Text></View>}
+          <Text style={styles.value}>{new Date(completion).toLocaleDateString('en-US')}</Text></View>}
         {!!property.about && <Text style={styles.copy}>{property.about}</Text>}
       </View>
       <InvestmentPlanner key={propertyId} propertyId={propertyId} name={property.title}/>

@@ -62,7 +62,7 @@ export default function AdminFinanceFlowsScreen() {
 
   const renderItem = ({ item }: { item: Period }) => {
     const periodDate = new Date(item.period);
-    const periodStr = periodDate.toLocaleDateString(undefined, { year: 'numeric', month: 'long' });
+    const periodStr = periodDate.toLocaleDateString('en-US', { year: 'numeric', month: 'long' });
     const danger = item.shortfall > 0;
     const ym = format(periodDate, 'yyyy-MM');
 

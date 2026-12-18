@@ -5,7 +5,7 @@ const base = process.env.SMOKE_BASE_URL || 'http://127.0.0.1:4175';
 const apiOrigin = 'https://sell-estate.onrender.com';
 const key = 'ownersclub.web.session.v1';
 const locale = process.env.SMOKE_LOCALE || 'en-US';
-const russian = locale.toLowerCase().startsWith('ru');
+const russian = false;
 const auth = (role = 'admin', demo = false, id = 'admin-1') => ({
   accessToken: `header.${Buffer.from(JSON.stringify({ sub:id, role, isDemo:String(demo), exp:9999999999 })).toString('base64url')}.test`,
   refreshToken: demo ? null : 'refresh', isDemo:demo, demoCode:demo?'DEMO-1':null,
@@ -167,5 +167,5 @@ try {
   mode='forbidden'; await page.goto(base+'/admin'); await page.getByText('Access is unavailable for this account. Check your account status or sign in again.',{exact:true}).waitFor();
   assert.ok(calls.every(call => call.method === 'GET'));
   assert.deepEqual(errors,[]);
-  console.log(`PASS admin role/demo UX guard (moderator and investor denied), authoritative 403, RU/EN finance forecast/month views, inflows/outflows, covered/shortfall/unknown states, filters, pagination, errors/empty states, five widths, no writes or real API calls (${locale})`);
+  console.log(`PASS admin role/demo UX guard (moderator and investor denied), authoritative 403, English finance forecast/month views, inflows/outflows, covered/shortfall/unknown states, filters, pagination, errors/empty states, five widths, no writes or real API calls (${locale})`);
 } finally { await browser.close(); }

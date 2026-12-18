@@ -24,7 +24,7 @@ interface CashFlowForecast {
   periods: CashFlowPeriod[];
 }
 
-const russian = typeof navigator !== 'undefined' && navigator.language.toLowerCase().startsWith('ru');
+const russian = false;
 const copy = {
   forecast: russian ? 'Прогноз денежных потоков' : 'Finance forecast',
   forecastDescription: russian ? 'Прогноз сервера по остаткам плана оплаты и ожидаемым поступлениям. Только чтение.' : 'Server forecast of payment plan obligations and expected inflows. Read-only.',

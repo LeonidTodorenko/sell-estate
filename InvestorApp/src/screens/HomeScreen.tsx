@@ -1,5 +1,5 @@
 import AssetAllocation from '../components/AssetAllocation';
-import { financialDisplay, homeCopy, isRussianLocale } from '../services/homeFinancialState';
+import { financialDisplay, homeCopy } from '../services/homeFinancialState';
 import React, { useState, useCallback, useMemo } from 'react';
 import {
   View,
@@ -726,7 +726,7 @@ const clubInfo = homeData?.clubInfo ?? null;
 }, [stats, chartRange, homeData?.isDemo]);
 
   const chartWidth = Dimensions.get('window').width - theme.spacing.lg * 2 - theme.spacing.md * 2;
-  const russian = isRussianLocale(Intl.DateTimeFormat().resolvedOptions().locale);
+  const russian = false;
   const copy = homeCopy(russian);
   const display = financialDisplay({
     reserveComplete: totals?.reserveComplete === false ? false : totals?.allocationAvailable ? true : undefined, status: stats?.clubStatus,
@@ -898,7 +898,7 @@ const clubInfo = homeData?.clubInfo ?? null;
                   <View style={styles.activityText}>
                     <Text style={styles.activityTitle}>{label}</Text>
                     <Text style={styles.activityMeta} numberOfLines={1}>
-                      {item.propertyTitle || new Date(item.timestamp).toLocaleDateString()}
+                      {item.propertyTitle || new Date(item.timestamp).toLocaleDateString('en-US')}
                     </Text>
                   </View>
                   <Text style={[styles.activityAmount, incoming && styles.activityAmountPositive]}>

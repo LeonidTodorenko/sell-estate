@@ -35,7 +35,7 @@ import ErrorState from '../components/ErrorState';
 import { RootStackParamList } from '../navigation/AppNavigator';
 import { useQuery } from '@tanstack/react-query';
 import LastUpdated from '../components/LastUpdated';
-import { homeCopy, isRussianLocale } from '../services/homeFinancialState';
+import { homeCopy } from '../services/homeFinancialState';
 import { usableFinanceHistory, financeHistorySummary, financeCompleteness } from '../services/financeHistory';
 
 interface HistoryPoint {
@@ -542,7 +542,7 @@ const MyFinanceScreen = () => {
     setPickerTarget,
   ] = useState<'start' | 'end' | null>(null);
 
-  const copy = homeCopy(isRussianLocale(Intl.DateTimeFormat().resolvedOptions().locale));
+  const copy = homeCopy(false);
   const completeness = financeCompleteness(stats ?? {});
   const incomplete = !!stats && !completeness.history;
   const overallSource = usableFinanceHistory(stats?.combinedHistory, completeness.history && completeness.assets);

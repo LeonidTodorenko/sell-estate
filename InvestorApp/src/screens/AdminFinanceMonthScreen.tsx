@@ -134,7 +134,7 @@ export default function AdminFinanceMonthScreen({ route }: Props) {
   }
 
   const renderItem = ({ item }: { item: LineItem }) => {
-    const dateStr = new Date(item.date).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+    const dateStr = new Date(item.date).toLocaleDateString('en-US', { day: 'numeric', month: 'short' });
     const isOutflow = item.kind.startsWith('Outflow');
     return (
       <View style={styles.rowItem}>
@@ -152,7 +152,7 @@ export default function AdminFinanceMonthScreen({ route }: Props) {
     );
   };
 
-  const monthTitle = new Date(data.period).toLocaleDateString(undefined, { year: 'numeric', month: 'long' });
+  const monthTitle = new Date(data.period).toLocaleDateString('en-US', { year: 'numeric', month: 'long' });
   const chartWidth = Math.min(Dimensions.get('window').width - 32, 800); // отступы = 16+16
   const chartHeight = 220;
 
