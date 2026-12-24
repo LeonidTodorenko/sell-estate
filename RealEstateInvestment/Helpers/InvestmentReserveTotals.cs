@@ -38,21 +38,33 @@ internal static class InvestmentReserveTotals
             ? await db.DemoUsers.Where(x => x.Id == owner).Select(x => (decimal?)x.WalletBalance).SingleOrDefaultAsync(ct)
             : await db.Users.Where(x => x.Id == owner).Select(x => (decimal?)x.WalletBalance).SingleOrDefaultAsync(ct);
         if (wallet is null) return null;
+        var (investments, offers) = await ReadPropertyAssetsAsync(db, owner, demo, ct);
+        var reserve = await ReadAsync(db, owner, demo, ct);
+        if (investments.Any(x => x.TotalShares <= 0 || x.Price < 0) || offers.Any(x => x.TotalShares <= 0 || x.Price < 0 || x.Shares < 0))
+            reserve = reserve with { Complete = false };
+        return new(wallet.Value, investments.Sum(x => x.Value),
+            offers.Sum(x => x.Value), reserve);
+    }
+
+    internal sealed record PropertyAssetRow(Guid PropertyId, string Title, int Shares, decimal Price, int TotalShares)
+    {
+        public decimal Value => TotalShares > 0 ? Price / TotalShares * Shares : 0;
+    }
+
+    internal static async Task<(List<PropertyAssetRow> Investments, List<PropertyAssetRow> Offers)> ReadPropertyAssetsAsync(
+        AppDbContext db, Guid owner, bool demo, CancellationToken ct)
+    {
         var investments = demo
             ? await db.DemoInvestments.Where(x => x.DemoUserId == owner && x.Shares > 0)
-                .Select(x => new { x.Shares, x.Property.Price, x.Property.TotalShares }).ToListAsync(ct)
+                .Select(x => new PropertyAssetRow(x.PropertyId, x.Property.Title, x.Shares, x.Property.Price, x.Property.TotalShares)).ToListAsync(ct)
             : await db.Investments.Where(x => x.UserId == owner && x.Shares > 0)
-                .Select(x => new { x.Shares, x.Property.Price, x.Property.TotalShares }).ToListAsync(ct);
+                .Select(x => new PropertyAssetRow(x.PropertyId, x.Property.Title, x.Shares, x.Property.Price, x.Property.TotalShares)).ToListAsync(ct);
         var offers = demo
             ? await db.DemoShareOffers.Where(x => x.DemoSellerId == owner && x.IsActive)
-                .Select(x => new { x.SharesForSale, x.Property.Price, x.Property.TotalShares }).ToListAsync(ct)
+                .Select(x => new PropertyAssetRow(x.PropertyId, x.Property.Title, x.SharesForSale, x.Property.Price, x.Property.TotalShares)).ToListAsync(ct)
             : await db.ShareOffers.Where(x => x.SellerId == owner && x.IsActive)
-                .Select(x => new { x.SharesForSale, x.Property.Price, x.Property.TotalShares }).ToListAsync(ct);
-        var reserve = await ReadAsync(db, owner, demo, ct);
-        if (investments.Any(x => x.TotalShares <= 0 || x.Price < 0) || offers.Any(x => x.TotalShares <= 0 || x.Price < 0 || x.SharesForSale < 0))
-            reserve = reserve with { Complete = false };
-        return new(wallet.Value, investments.Sum(x => x.TotalShares > 0 ? x.Price / x.TotalShares * x.Shares : 0),
-            offers.Sum(x => x.TotalShares > 0 ? x.Price / x.TotalShares * x.SharesForSale : 0), reserve);
+                .Select(x => new PropertyAssetRow(x.PropertyId, x.Property.Title, x.SharesForSale, x.Property.Price, x.Property.TotalShares)).ToListAsync(ct);
+        return (investments, offers);
     }
 
     public static async Task<Result> ReadAsync(AppDbContext db, Guid owner, bool demo, CancellationToken ct = default)

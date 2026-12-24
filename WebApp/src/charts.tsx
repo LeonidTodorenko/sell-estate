@@ -4,12 +4,12 @@ import { money } from './format';
 import { Empty, Resource, useResource } from './ui';
 import { investorPaths, type FinanceStats, type HistoryPoint } from './investor-contracts';
 import { assetStructureAvailable, cleanHistory, rangeHistory, validAllocation, type Allocation, type ChartRange } from './chart-data';
-import type { Holding, Session, Totals } from './types';
+import type { Session, Totals } from './types';
 
 const colors = ['#087a4e', '#3c91a0', '#a66b2b', '#7b6ab1'];
 const labelDate = (value: string) => new Intl.DateTimeFormat('en-US', { month: 'short', year: '2-digit', timeZone: 'UTC' }).format(new Date(value));
 
-export function HistoryChart({ title, points, bars = false, description }: { title: string; points?: HistoryPoint[]; bars?: boolean; description?: string }) {
+export function HistoryChart({ title, points, bars = false, description, historyNote }: { title: string; points?: HistoryPoint[]; bars?: boolean; description?: string; historyNote?: string }) {
   const [range, setRange] = useState<ChartRange>('1y');
   const id = useId();
   const rows = rangeHistory(points || [], range);
@@ -33,7 +33,7 @@ export function HistoryChart({ title, points, bars = false, description }: { tit
       </svg>
       <details className="chart-data"><summary>View chart data</summary><div className="table-wrap"><table><thead><tr><th>Date (UTC)</th><th>Amount (USD)</th></tr></thead><tbody>{rows.map((p, i) => <tr key={`${p.date}-${i}`}><td>{p.date.slice(0, 10)}</td><td>{money(p.total)}</td></tr>)}</tbody></table></div></details>
     </>}
-    {!!all.length && <p className="chart-note">Periods end at the latest available observation. {bars ? 'Only months with recorded payouts are shown.' : 'Historical account activity includes contributions and withdrawals; changes are not an investment return.'}</p>}
+    {!!all.length && <p className="chart-note">Periods end at the latest available observation. {historyNote ?? (bars ? 'Only months with recorded payouts are shown.' : 'Historical account activity includes contributions and withdrawals; changes are not an investment return.')}</p>}
   </section>;
 }
 
@@ -112,10 +112,4 @@ export function AssetStructureChart({ data }: { data: Totals }) {
   }
   return <AllocationChart title="Asset structure" items={items.map(item => ({ label: item.label, value: item.value! }))}
     description="Current asset values in USD. The wallet already includes credited rental payouts."/>;
-}
-
-export function PortfolioAllocation({ data }: { data: Holding[] }) {
-  const items = data.map(p => ({ label: p.propertyTitle || p.propertyId, value: p.totalShareValue }));
-  return <AllocationChart title="Portfolio by property" items={items}
-    description="Combined share value per property in USD, including pending shares returned by the API."/>;
 }

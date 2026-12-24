@@ -1,3 +1,4 @@
+import { MarketplaceAnalytics } from '../components/InvestmentAnalytics';
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   View,
@@ -880,6 +881,7 @@ const ShareMarketplaceScreen = () => {
         onRefresh={refetch}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.listContent}
+        ListHeaderComponent={<MarketplaceAnalytics/>}
         ListEmptyComponent={
           <View style={styles.emptyCard}>
             <Text style={styles.emptyText}>
