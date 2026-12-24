@@ -13,6 +13,99 @@ namespace RealEstateInvestment.Tests;
 public sealed class AssistantInvestmentIntelligenceTests
 {
     [Fact]
+    public async Task ComparisonUsesSharedForecastsAndPreservesUnknownsAndAccountScope()
+    {
+        var config = new ConfigurationManager();
+        using var host = new AssistantTestHost(services => services.AddSingleton<IConfiguration>(config));
+        var downtown = Seed(host, "Marina Rental Residence");
+        var marina = host.PropertyId;
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        config[$"Forecast:ConfirmedRentalStarts:{marina:D}"] = today.AddMonths(1).ToString("yyyy-MM-dd");
+        host.WithDb(db =>
+        {
+            var second = db.Properties.Single(p => p.Id == downtown);
+            second.Title = "Downtown Residence";
+            second.RealPrice = null;
+            second.MonthlyRentalIncome = 2000;
+            var first = db.Properties.Single(p => p.Id == marina);
+            first.Status = "rented";
+            first.RealPrice = 120000;
+            db.SaveChanges();
+        });
+        host.Login(host.Admin, role: "admin");
+        var approval = new ForecastRateApproval(new(-10, 2, 6), "Comparison fixture", today);
+        Assert.Equal(HttpStatusCode.NoContent, (await host.Client.PutAsJsonAsync(
+            $"/api/admin/forecast-rates?propertyId={marina}", approval)).StatusCode);
+        host.Login(host.Actor);
+        var answer = await Ask(host, "Compare Marina Rental Residence and Downtown Residence");
+        Assert.Equal(new[] { marina, downtown }.Order(), answer.ComparisonPropertyIds!.Order());
+        var russian = await Ask(host, "Сравни Marina Rental Residence и Downtown Residence");
+        Assert.Equal("ru", russian.Language);
+        Assert.Equal(new[] { marina, downtown }.Order(), russian.ComparisonPropertyIds!.Order());
+
+        var one = await Read(1, false);
+        Assert.False(one.GetProperty("demo").GetBoolean());
+        var first = one.GetProperty("items")[0];
+        var second = one.GetProperty("items")[1];
+        Assert.False(first.GetProperty("canApply").GetBoolean());
+        Assert.Equal(0, first.GetProperty("purchasableShares").GetInt32());
+        Assert.Equal(marina, first.GetProperty("id").GetGuid());
+        Assert.Equal(20, second.GetProperty("purchasableShares").GetInt32());
+        var held = Forecast(first);
+        var incomplete = Forecast(second);
+        Assert.Equal(1000m, held.OfferPricePerShare);
+        Assert.Equal(120000m, held.RecordedPropertyPrice);
+        Assert.Equal("confirmed", held.RentalStartSource);
+        Assert.Equal(9m, held.CurrentRentalFeePercent);
+        Assert.Equal(11, held.Scenarios[0].Points.Count);
+        Assert.Equal(590m, held.RentalProjection.Points.Single(p => p.Year == 5).BeforeClubFee);
+        Assert.Empty(incomplete.Scenarios);
+        Assert.Null(incomplete.RecordedPropertyPrice);
+        Assert.Null(incomplete.RentalProjection.Points.Single(p => p.Year == 5).BeforeClubFee);
+
+        var four = await Read(4, true);
+        var fourMarina = Forecast(four.GetProperty("items")[0]);
+        var fourDowntown = Forecast(four.GetProperty("items")[1]);
+        Assert.Equal(4, fourMarina.Shares);
+        Assert.Equal(4, fourDowntown.Shares);
+        Assert.Equal("forecast-period-start", fourDowntown.RentalStartSource);
+        Assert.Equal(6720m, fourDowntown.RentalProjection.Points.Single(p => p.Year == 7).BeforeClubFee);
+        Assert.Equal(6115.2m, fourDowntown.RentalProjection.Points.Single(p => p.Year == 7).AfterClubFee);
+        var planner = await host.Client.PostAsJsonAsync($"/api/investment-planner/{marina}", new { shares = 4, horizon = 7, assumePeriodStart = true });
+        planner.EnsureSuccessStatusCode();
+        var plannerData = Forecast(await planner.Content.ReadFromJsonAsync<JsonElement>());
+        Assert.Equal(plannerData.Scenarios[1].Points.Single(p => p.Year == 7), fourMarina.Scenarios[1].Points.Single(p => p.Year == 7));
+        Assert.Equal(plannerData.RentalProjection.Points.Single(p => p.Year == 7), fourMarina.RentalProjection.Points.Single(p => p.Year == 7));
+
+        host.Login(host.Demo, demo: true);
+        var demo = await Read(4, true);
+        Assert.True(demo.GetProperty("demo").GetBoolean());
+        Assert.Equal(100, demo.GetProperty("items")[1].GetProperty("purchasableShares").GetInt32());
+        Assert.Equal(0m, Forecast(demo.GetProperty("items")[1]).CurrentRentalFeePercent);
+        Assert.Equal(6720m, Forecast(demo.GetProperty("items")[1]).RentalProjection.Points.Single(p => p.Year == 7).AfterClubFee);
+        Assert.Equal(HttpStatusCode.BadRequest, (await host.Client.GetAsync(
+            $"/api/investment-planner/comparison?first={marina}&second={marina}")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await host.Client.GetAsync(
+            $"/api/investment-planner/comparison?first={marina}&second={downtown}&shares=101")).StatusCode);
+        host.Client.DefaultRequestHeaders.Authorization = null;
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.Client.GetAsync(
+            $"/api/investment-planner/comparison?first={marina}&second={downtown}")).StatusCode);
+        host.WithDb(db =>
+        {
+            Assert.Equal(1000m, db.Users.Single(u => u.Id == host.Actor).WalletBalance);
+            Assert.Equal(10, db.Investments.Single(i => i.UserId == host.Actor).Shares);
+            Assert.Equal(10, db.DemoInvestments.Single(i => i.DemoUserId == host.Demo).Shares);
+        });
+
+        async Task<JsonElement> Read(int shares, bool assume) =>
+            await host.Client.GetFromJsonAsync<JsonElement>(
+                $"/api/investment-planner/comparison?first={marina}&second={downtown}&shares={shares}&assumePeriodStart={assume}");
+
+        static ForecastResponse Forecast(JsonElement item) => item.GetProperty("forecast")
+            .Deserialize<ForecastResponse>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+    }
+
+    [Fact]
     public async Task DemoAvailabilityIsUsedInEnglishAndRussianComparisonsAndFollowUps()
     {
         using var host = new AssistantTestHost();

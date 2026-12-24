@@ -15,6 +15,8 @@ public sealed record AssistantAnswer(string Status, string Version, string? Topi
     public AssistantForecastCard? Forecast { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public AssistantAllocation? Allocation { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<Guid>? ComparisonPropertyIds { get; init; }
     public string Language { get; init; } = "en";
 }
 

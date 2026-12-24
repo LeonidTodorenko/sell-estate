@@ -109,6 +109,10 @@ const [imageIndex, setImageIndex] = useState(0);
           <Text style={styles.value}>{new Date(completion).toLocaleDateString('en-US')}</Text></View>}
         {!!property.about && <Text style={styles.copy}>{property.about}</Text>}
       </View>
+      <TouchableOpacity accessibilityRole="button" style={styles.summary}
+        onPress={() => navigation.navigate('PropertyComparison', { first: propertyId })}>
+        <Text style={styles.heading}>Compare with another property</Text>
+      </TouchableOpacity>
       <InvestmentPlanner key={propertyId} propertyId={propertyId} name={property.title}/>
       <PropertyAIInsights key={propertyId} id={propertyId} onOpenAssistant={() =>
         navigation.navigate('Assistant', { propertyId, question: `Show a forecast for ${property.title}` })}/>

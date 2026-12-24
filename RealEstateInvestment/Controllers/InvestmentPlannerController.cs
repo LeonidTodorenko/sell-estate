@@ -1,3 +1,4 @@
+using System.Data;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -17,6 +18,46 @@ public sealed class InvestmentPlannerController(AppDbContext db, IConfiguration 
     public sealed record PlannerRequest(int Shares, int Horizon, RentAssumptions? Rent,
         GrowthScenarios? Growth = null, bool AssumePeriodStart = false);
     public sealed record Position(Guid PropertyId, string Name, decimal Amount);
+
+    [HttpGet("comparison")]
+    public async Task<IActionResult> Compare(Guid first, Guid second, int shares = 1,
+        bool assumePeriodStart = false, CancellationToken ct = default)
+    {
+        if (await FinancialActor.ValidateAsync(User, db, ct) is { } denied) return denied;
+        if (first == Guid.Empty || second == Guid.Empty || first == second || shares < 1) return BadRequest();
+        await using var snapshot = await db.Database.BeginTransactionAsync(
+            db.Database.ProviderName == "Microsoft.EntityFrameworkCore.Sqlite" ? IsolationLevel.Serializable : IsolationLevel.RepeatableRead, ct);
+        var properties = await db.Properties.ExcludeTechnicalFixtures().AsNoTracking().Include(p => p.PaymentPlans)
+            .Where(p => (p.Id == first || p.Id == second) && p.Status != "declined")
+            .ToDictionaryAsync(p => p.Id, ct);
+        if (properties.Count != 2) return NotFound();
+        if (properties.Values.Any(p => p.TotalShares > 0 && shares > p.TotalShares)) return BadRequest();
+
+        var demo = User.IsDemo();
+        var owner = User.GetUserId();
+        var now = DateTime.UtcNow;
+        var today = DateOnly.FromDateTime(now);
+        var horizons = Enumerable.Range(1, 10).ToArray();
+        var items = new List<object>(2);
+        foreach (var id in new[] { first, second })
+        {
+            var property = properties[id];
+            var (approval, scope) = await ForecastDefaults.ReadRatesAsync(db, id, today, ct);
+            var forecast = await ForecastDefaults.CalculateAsync(db, config, property,
+                new ForecastRequest(shares, approval?.Rates, today, horizons, null), today, owner, demo,
+                assumePeriodStart, includeRent: true, ct);
+            var available = demo ? await InvestmentStages.DemoAvailableSharesAsync(db, property) : property.AvailableShares;
+            var canApply = InvestmentStages.CanApply(property, InvestmentStages.Ordered(property.PaymentPlans), available, now);
+            items.Add(new
+            {
+                id, title = property.Title, canApply,
+                purchasableShares = canApply ? available : 0,
+                rateSource = approval?.Source, ratesAsOf = approval?.AsOf, rateScope = scope, forecast
+            });
+        }
+        await snapshot.CommitAsync(ct);
+        return Ok(new { demo, shares, items });
+    }
 
     [HttpPost("{propertyId:guid}")]
     [RequestSizeLimit(1024)]

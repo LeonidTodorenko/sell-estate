@@ -19,8 +19,14 @@ function readAllocation(value: unknown): Allocation | undefined {
     card.items.length > 0 && card.items.every(item => item && typeof item.label === 'string' && Number.isFinite(item.value))) return card;
 }
 
-type Message = { russian?: boolean; question: string; answer?: string; destination?: Destination; unknown?: boolean; sources?: string[]; allocation?: Allocation; forecast?: Scenario };
-type FaqAnswer = { status: 'answered' | 'unknown' | 'language_changed' | 'consent_required' | 'faq_fallback' | 'retry_later'; topic: string | null; answer: string; language?: string; conversationId?: string; sources?: string[]; allocation?: unknown; forecast?: unknown };
+function readComparisonPair(value: unknown): [string, string] | undefined {
+  if (!Array.isArray(value) || value.length !== 2 || value[0] === value[1] ||
+      !value.every(id => typeof id === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id))) return;
+  return [value[0], value[1]];
+}
+
+type Message = { russian?: boolean; question: string; answer?: string; destination?: Destination; unknown?: boolean; sources?: string[]; allocation?: Allocation; forecast?: Scenario; comparisonPropertyIds?: [string, string] };
+type FaqAnswer = { status: 'answered' | 'unknown' | 'language_changed' | 'consent_required' | 'faq_fallback' | 'retry_later'; topic: string | null; answer: string; language?: string; conversationId?: string; sources?: string[]; allocation?: unknown; forecast?: unknown; comparisonPropertyIds?: unknown };
 type AccountItem = { shares?: number; investedAmount?: number; requestedShares?: number; status?: string | number; walletAmount?: number; walletCurrency?: string; createdAt: string };
 type AccountAnswer = { balance?: number; currency?: string; status?: string; items?: AccountItem[] };
 
@@ -121,13 +127,14 @@ export function useAssistant(baseUrl: string, token: string) {
       if (section) {
         result = { question, answer: accountText(section, data), destination: section };
       } else {
-        const { answer, topic, status, conversationId, language, sources, forecast, allocation } = data as FaqAnswer;
+        const { answer, topic, status, conversationId, language, sources, forecast, allocation, comparisonPropertyIds } = data as FaqAnswer;
         if (typeof answer !== 'string') throw new HttpError(502);
         conversation.current = conversationId;
         setRussian(language === 'ru');
         const destination = topic && ['properties', 'property-images', 'payment-plan', 'purchase-plan'].includes(topic)
           ? 'properties' : topic === 'market' || topic === 'rental-income' ? topic : topic && Object.prototype.hasOwnProperty.call(personalPaths, topic) ? topic as Section : undefined;
-        result = { question, answer, russian: language === 'ru', destination, sources, allocation: readAllocation(allocation), forecast: readScenario(forecast), unknown: status === 'unknown' || status === 'faq_fallback' };
+        result = { question, answer, russian: language === 'ru', destination, sources, allocation: readAllocation(allocation), forecast: readScenario(forecast),
+          comparisonPropertyIds: readComparisonPair(comparisonPropertyIds), unknown: status === 'unknown' || status === 'faq_fallback' };
       }
       setMessages(previous => [...previous.slice(0, -1), result]);
     } catch (failure) {

@@ -25,6 +25,7 @@ import AdminStatsScreen from '../screens/AdminStatsScreen';
 import AdminPropertiesScreen from '../screens/AdminPropertiesScreen';
 import PropertyFormScreen from '../screens/PropertyFormScreen';
 import PropertyDetailScreen from '../screens/PropertyDetailScreen';
+import PropertyComparisonScreen from '../screens/PropertyComparisonScreen';
 import UploadKycScreen from '../screens/UploadKycScreen';
 import TopUpScreen from '../screens/TopUpScreen';
 import PropertyMapScreen from '../screens/PropertyMapScreen';
@@ -107,6 +108,7 @@ export type RootStackParamList = {
   AdminProperties: undefined;
   PropertyForm: { property?: any } | undefined;
   PropertyDetail: { propertyId: string };
+  PropertyComparison: { first?: string; second?: string } | undefined;
   UploadKyc: undefined;
   TopUp: undefined;
   PropertyMap: { latitude: number; longitude: number; title: string };
@@ -248,6 +250,7 @@ export default function AppNavigator() {
         <Stack.Screen name="AdminStats" component={AdminStatsScreen} options={{ title: 'Admin Stats' }} />
         <Stack.Screen name="AdminProperties" component={AdminPropertiesScreen} options={{ title: 'Admin: Properties' }} />
         <Stack.Screen name="PropertyForm" component={PropertyFormScreen} options={{ title: 'Property Form' }} />
+        <Stack.Screen name="PropertyComparison" component={PropertyComparisonScreen} options={{ title: 'Compare properties' }} />
         <Stack.Screen name="PropertyDetail" component={PropertyDetailScreen} options={{ title: 'Property details' }} />
         <Stack.Screen name="UploadKyc" component={UploadKycScreen} options={{ title: 'Upload KYC' }} />
         <Stack.Screen name="TopUp" component={TopUpScreen} options={{ title: 'Add Funds' }} />

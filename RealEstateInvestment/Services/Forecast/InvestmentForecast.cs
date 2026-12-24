@@ -35,12 +35,9 @@ internal static class InvestmentForecast
         if (!hasCompleteStages) missing.Add("completePaymentStages");
 
         var years = new[] { 0 }.Concat((request.Horizons ?? [1, 3, 5]).Order()).ToArray();
-        var scenarios = new[]
-        {
-            Scenario("negative", request.Growth.Negative),
-            Scenario("base", request.Growth.Base),
-            Scenario("optimistic", request.Growth.Optimistic)
-        };
+        ForecastScenario[] scenarios = request.Growth is { } growth
+            ? [Scenario("negative", growth.Negative), Scenario("base", growth.Base), Scenario("optimistic", growth.Optimistic)]
+            : [];
         var cashFlow = years.Select(CashPoint).ToArray();
         // This is a scenario for the requested share count, not a payment or an account entitlement.
         string[] rentalKeys = ["totalShares", "configuredMonthlyPropertyRent", "rentStartDate", "rentFeePercent"];

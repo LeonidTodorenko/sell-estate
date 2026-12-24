@@ -5,7 +5,7 @@ namespace RealEstateInvestment.Services.Forecast;
 
 public sealed record ForecastRequest(
     [Range(1, int.MaxValue)] int Shares,
-    [Required] GrowthScenarios Growth,
+    [Required] GrowthScenarios? Growth,
     DateOnly? AsOf,
     int[]? Horizons,
     RentAssumptions? Rent) : IValidatableObject

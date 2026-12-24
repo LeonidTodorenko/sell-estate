@@ -129,7 +129,8 @@ internal static class InvestmentChoices
                 lines.Add(L($"{p.Title}: offer {price} per share, saved value {valuation} per share, {availability}, {stress}.",
                     $"{p.Title}: цена доли {price}, сохранённая оценка доли {valuation}, {availability}, {stress}."));
             }
-            return Reply(string.Join("\n", lines) + "\n" + L("Prices can fall. Availability may change.", "Стоимость может снизиться. Наличие долей может измениться."));
+            return Reply(string.Join("\n", lines) + "\n" + L("Prices can fall. Availability may change.", "Стоимость может снизиться. Наличие долей может измениться."))
+                with { ComparisonPropertyIds = matches.Select(p => p.Id).ToArray() };
         }
 
         var criterion = Regex.Match(input, @"(?:budget|бюджет)\s+(\d{1,9})(?![\d.,])", RegexOptions.IgnoreCase);
