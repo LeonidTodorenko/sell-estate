@@ -156,7 +156,7 @@ export default function BottomBar() {
         />
 
         <BTN
-          label="Explore"
+          label="Properties"
           iconActive={propertyGreen}
           iconInactive={propertyGray}
           active={isActive('Properties')}
@@ -198,6 +198,15 @@ export default function BottomBar() {
         <Pressable style={styles.backdrop} onPress={() => setOpen(false)}>
           <View style={styles.sheet} pointerEvents="box-none">
             <View style={styles.sheetBody}>
+              <Pressable
+                style={styles.sheetItem}
+                onPress={() => {
+                  setOpen(false);
+                  guardedNavigate('Investments');
+                }}>
+                <Image source={statsIcon} style={styles.sheetIcon} />
+                <Text style={styles.sheetText}>Portfolio</Text>
+              </Pressable>
               <Pressable
                 style={styles.sheetItem}
                 onPress={() => {

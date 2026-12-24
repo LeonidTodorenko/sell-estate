@@ -17,6 +17,8 @@ import {
 
 import Swiper from 'react-native-swiper';
 import api from '../api';
+import { PropertyAIInsights } from '../components/NativeInvestmentInsights';
+import InvestmentPlanner from '../components/InvestmentPlanner';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation/AppNavigator';
@@ -301,7 +303,7 @@ const presentationPdfName = item.presentationPdfName?.trim() || 'Object Presenta
 
       <View style={styles.divider} />
 
-      <TouchableOpacity activeOpacity={0.85} onPress={onToggleExpand} style={styles.headerBlock}>
+      <TouchableOpacity testID={`property-expand-${item.id}`} accessibilityRole="button" activeOpacity={0.85} onPress={onToggleExpand} style={styles.headerBlock}>
         <View style={styles.headerTextWrap}>
           <Text style={styles.name}>{item.title}</Text>
           <Text style={styles.location}>{item.location}</Text>
@@ -460,6 +462,15 @@ const presentationPdfName = item.presentationPdfName?.trim() || 'Object Presenta
     {aboutText}
   </Text>
 </View>
+          {!isGuest && <>
+            <TouchableOpacity testID="compare-property" accessibilityRole="button" style={styles.infoCard}
+              onPress={() => navigation.navigate('PropertyComparison', { first: item.id })}>
+              <Text style={styles.aboutTitle}>Compare with another property</Text>
+            </TouchableOpacity>
+            <InvestmentPlanner key={`planner-${item.id}`} propertyId={item.id} name={item.title}/>
+            <PropertyAIInsights key={`insights-${item.id}`} id={item.id} onOpenAssistant={() =>
+              navigation.navigate('Assistant', { propertyId: item.id, question: `Show a forecast for ${item.title}` })}/>
+          </>}
         </View>
       )}
 
