@@ -84,6 +84,11 @@ export function api<T>(path: string, signal?: AbortSignal): Promise<T> {
   return readApi(path, signal);
 }
 
+export function requestPlanner(propertyId: string, body: unknown, signal: AbortSignal) {
+  return readApi<{ forecast: unknown; rateSource: string | null; ratesAsOf: string | null }>(
+    '/investment-planner/' + encodeURIComponent(propertyId), signal, body);
+}
+
 export function requestInvestmentForecast(propertyId: string, body: unknown, signal: AbortSignal) {
   return readApi<unknown>(`/properties/${encodeURIComponent(propertyId)}/investment-forecast`, signal, body);
 }

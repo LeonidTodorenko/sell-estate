@@ -237,7 +237,8 @@ public sealed class AssistantController(AppDbContext db, AssistantKnowledge know
                 return Reply("answered", "dubai-market", summary) with { SourceLinks = [new("Dubai Land Department", market.SourceUrl)] };
             }
             if (await InvestmentChoices.ReadAsync(db, User, input, conversation, ct) is { } choices) return choices;
-            if (await ScenarioConversation.ReadAsync(db, input, conversation, ct, User.IsDemo()) is { } scenario) return scenario;
+            if (await ScenarioConversation.ReadAsync(db, input, conversation, ct,
+                    HttpContext.RequestServices.GetRequiredService<IConfiguration>(), User.GetUserId(), User.IsDemo()) is { } scenario) return scenario;
         }
         var russian = conversation.Russian;
         var personal = Personal.IsMatch(input);

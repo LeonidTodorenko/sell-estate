@@ -53,14 +53,21 @@ test('Android assistant exposes English controls without a reply-language button
   expect(screen).toContain('accessibilityLabel="Allow Google Gemini"');
 });
 
-test.each([false, true])('Android hides stress until the risk toggle is opened (Demo: %s)', async demo => {
+test.each([
+  { shares: 1, horizon: 5, demo: false },
+  { shares: 4, horizon: 7, demo: true },
+])('Android renders Marina composition and hides stress until expanded ($shares shares, $horizon years)',
+  async ({ shares, horizon, demo }) => {
   const card: Scenario = {
-    property: 'Damac lagoons', demo, horizon: 5,
-    data: { schemaVersion: 1, currency: 'USD', shares: 2, asOf: '2026-11-27', primaryPurchaseCost: 2000,
+    property: 'Marina Rental Residence', demo, horizon,
+    data: { schemaVersion: 1, currency: 'USD', shares, asOf: '2026-11-27', primaryPurchaseCost: shares * 1000,
+      ownedShares: 1, rentAssumptions: { startDate: '2026-11-27', feePercent: demo ? 0 : 7 },
+      rentalStartSource: 'forecast-period-start', rentalFeeSource: demo ? 'demo' : 'current',
+      rentalProjection: { points: [{ year: horizon, afterClubFee: 558 }] },
       scenarios: [
-        { id: 'negative', annualGrowthPercent: -10, points: [{ year: 0, positionValue: 2000 }, { year: 5, positionValue: 1181 }] },
-        { id: 'base', annualGrowthPercent: -6, points: [{ year: 0, positionValue: 2000 }, { year: 5, positionValue: 1467 }] },
-        { id: 'optimistic', annualGrowthPercent: -2, points: [{ year: 0, positionValue: 2000 }, { year: 5, positionValue: 1808 }] },
+        { id: 'negative', annualGrowthPercent: -10, points: [{ year: 0, positionValue: 2000 }, { year: horizon, positionValue: 1181 }] },
+        { id: 'base', annualGrowthPercent: -6, points: [{ year: 0, positionValue: 2000 }, { year: horizon, positionValue: 1467, unrealizedChangeFromRecordedValue: -533 }] },
+        { id: 'optimistic', annualGrowthPercent: -2, points: [{ year: 0, positionValue: 2000 }, { year: horizon, positionValue: 1808 }] },
       ],
     },
   };
@@ -69,6 +76,9 @@ test.each([false, true])('Android hides stress until the risk toggle is opened (
     await act(async () => { tree = create(<AssistantScenarioCard card={card} russian={demo}/>); });
     const labels = () => JSON.stringify(tree.toJSON());
     expect(labels()).toContain(demo ? 'Базовый' : 'Base');
+    expect(labels()).toContain(demo ? 'Состав базового сценария' : 'Base scenario components');
+    expect(labels()).toContain(demo ? 'Гипотетическая позиция' : 'Within current holdings');
+    expect(labels()).toContain(demo ? 'Условная аренда с начала прогноза' : 'Conditional rent from forecast start');
     expect(labels()).toContain('-6');
     expect(labels()).toContain('-2');
     expect(labels()).not.toContain('-10');

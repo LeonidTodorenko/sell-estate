@@ -11,7 +11,7 @@ public sealed record AssistantForecastCard(string Property, int Horizon, bool Re
     bool Demo = false, string? Source = null, DateOnly? RatesAsOf = null, string? RateScope = null);
 
 internal sealed record ScenarioContext(Guid? PropertyId = null, int Shares = 1, int Horizon = 5,
-    bool Rental = false, DateOnly? RentalStart = null, decimal? Fee = null, GrowthScenarios? Growth = null);
+    bool Rental = true, DateOnly? RentalStart = null, decimal? Fee = null, GrowthScenarios? Growth = null);
 
 internal static class ScenarioConversation
 {
@@ -29,7 +29,7 @@ internal static class ScenarioConversation
     private static readonly Regex Rates = Pattern(@"(?:rates|ставки)\s+(-?\d+(?:[.,]\d+)?)%?\s+(-?\d+(?:[.,]\d+)?)%?\s+(-?\d+(?:[.,]\d+)?)%?");
 
     internal static async Task<AssistantAnswer?> ReadAsync(AppDbContext db, string input,
-        AssistantLanguageSession.Conversation conversation, CancellationToken ct, bool demo = false, Guid? propertyId = null)
+        AssistantLanguageSession.Conversation conversation, CancellationToken ct, IConfiguration config, Guid owner, bool demo = false, Guid? propertyId = null)
     {
         var active = propertyId is { } selected ? new ScenarioContext(PropertyId: selected)
             : conversation.Scenario ?? (conversation.InvestmentChoice is { } choice ? new ScenarioContext(PropertyId: choice.PropertyId) : null);
@@ -53,8 +53,7 @@ internal static class ScenarioConversation
         if (!initial && !shares.Success && !years.Success && !rental && !fee.Success && !rates.Success && !(active?.Rental == true && Date.IsMatch(input)) && matches.Length == 0)
             return null;
 
-        if (!conversation.LanguageSelected && Regex.IsMatch(input, "[а-яё]", RegexOptions.IgnoreCase))
-            conversation.Russian = true;
+        if (!conversation.LanguageSelected) conversation.Russian = Regex.IsMatch(input, "[а-яё]", RegexOptions.IgnoreCase);
         string L(string en, string ru) => conversation.Russian ? ru : en;
         AssistantAnswer Reply(string en, string ru) => new("answered", AssistantKnowledge.Version, "investment-scenario", L(en, ru), []);
         if (matches.Length > 1)
@@ -101,16 +100,7 @@ internal static class ScenarioConversation
         ForecastRateApproval? approval = null;
         string? scope = null;
         if (state.Growth is null)
-        {
-            approval = await ForecastRateJournal.ReadAsync(db, id, ct);
-            scope = "property";
-            if (!ForecastRateJournal.IsCurrent(approval, today))
-            {
-                approval = await ForecastRateJournal.ReadAsync(db, null, ct);
-                scope = "global";
-            }
-            if (!ForecastRateJournal.IsCurrent(approval, today)) approval = null;
-        }
+            (approval, scope) = await ForecastDefaults.ReadRatesAsync(db, id, today, ct);
         if ((state.Growth ?? approval?.Rates) is not { } growth)
             return Reply("No current approved rates are available. Enter conditional annual assumptions, for example “rates -10 0 0”.",
                 "Актуальных утверждённых ставок нет. Можно ввести условные годовые ставки, например «ставки -10 0 0».")
@@ -124,14 +114,15 @@ internal static class ScenarioConversation
             return Reply("The share count exceeds the property total. Enter a smaller number.", "Количество долей превышает общий объём. Укажите меньшее число.");
 
         var request = new ForecastRequest(state.Shares, growth, null, [.. new[] { 1, 3, 5, 10, state.Horizon }.Distinct()],
-            includeRental ? new(state.RentalStart, state.Fee, null) : null);
-        var data = InvestmentForecast.Calculate(property, request, today);
+            includeRental && (state.RentalStart.HasValue || state.Fee.HasValue) ? new(state.RentalStart, state.Fee, null) : null);
+        var data = await ForecastDefaults.CalculateAsync(db, config, property, request, today, owner, demo,
+            assumePeriodStart: propertyId is null, includeRental, ct);
         conversation.InvestmentChoice = new(property.Id, property.Title, state.Shares,
             property.TotalShares > 0 ? property.Price / property.TotalShares : 0m);
         return Reply("Scenario based on the saved valuation and your assumptions. Prices can fall and payouts are uncertain.",
             "Сценарий по сохранённой оценке и вашим допущениям. Стоимость может снизиться, выплаты не гарантированы.")
             with {
-                Forecast = new(property.Title, state.Horizon, includeRental, data, demo,
+                Forecast = new(property.Title, state.Horizon, data.RentAssumptions is not null, data, demo,
                     approval?.Source, approval?.AsOf, approval is null ? "assumption" : scope),
                 Answer = approval is null
                     ? L("Scenario based on the saved valuation and your assumptions. Prices can fall and payouts are uncertain.",

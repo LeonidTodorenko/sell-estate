@@ -16,11 +16,11 @@ test('planner requests a server calculation for the selected property and horizo
   await act(async () => { buttons()[0].props.onPress(); });
   await act(async () => { jest.advanceTimersByTime(400); });
   expect(api.post).toHaveBeenCalledWith('/investment-planner/property',
-    { shares: 1, horizon: 5, rent: { startDate: null, feePercent: null } }, expect.anything());
+    { shares: 1, horizon: 5, assumePeriodStart: true, growth: null, rent: { startDate: null, feePercent: null } }, expect.anything());
   await act(async () => { buttons()[1].props.onPress(); });
   await act(async () => { jest.advanceTimersByTime(400); });
   expect(api.post).toHaveBeenLastCalledWith('/investment-planner/property',
-    { shares: 1, horizon: 1, rent: { startDate: null, feePercent: null } }, expect.anything());
+    { shares: 1, horizon: 1, assumePeriodStart: true, growth: null, rent: { startDate: null, feePercent: null } }, expect.anything());
   await act(async () => { tree.unmount(); });
   jest.useRealTimers();
 });

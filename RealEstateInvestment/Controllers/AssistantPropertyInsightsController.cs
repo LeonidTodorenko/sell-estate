@@ -32,6 +32,6 @@ public sealed class AssistantPropertyInsightsController(AppDbContext db, IConfig
         }
         if (!await db.Properties.ExcludeTechnicalFixtures().AnyAsync(p => p.Id == propertyId && p.Status != "declined", ct)) return NotFound();
         return Ok(await ScenarioConversation.ReadAsync(db, "Show forecast",
-            new AssistantLanguageSession.Conversation(), ct, User.IsDemo(), propertyId));
+            new AssistantLanguageSession.Conversation(), ct, config, User.GetUserId(), User.IsDemo(), propertyId));
     }
 }

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ForecastChart, forecastMoney } from './forecast-chart';
 import type { ChatForecast } from './use-assistant';
-import './investment-planner.css';
+import { RentalInputsSummary } from './investment-planner';
 import { API_BASE_URL, signOut } from './api';
 import type { Session } from './types';
 import { faqQuestions, useAssistant } from './use-assistant';
@@ -115,6 +115,7 @@ export function ScenarioCard({ card, russian = false }: { card: ChatForecast; ru
   const signed = (value: number) => value > 0 ? '+' : '';
   const change = estimate?.unrealizedChangeFromRecordedValue;
   const percent = estimate?.changeFromRecordedValuePercent;
+  const rentAtHorizon = rental?.at(-1)?.afterClubFee;
   return <section className="assistant-scenario" aria-label={card.property}>
     <h3>{card.property} {card.demo === true && <span className="tag">Demo</span>}</h3>
     <div className="assistant-estimate"><span>{label("Base estimate · Year", "Базовая оценка · Год")} {horizon}</span>
@@ -122,7 +123,8 @@ export function ScenarioCard({ card, russian = false }: { card: ChatForecast; ru
       {change != null && <span>{signed(change)}{amount(change)}{percent != null && ` (${signed(percent)}${percent}%)`} {label("vs. saved valuation", "к сохранённой оценке")}</span>}
     </div>
     <p className="chart-note">{label("Calculated", "Дата расчёта")} {data.asOf} · {card.source ? `${card.source} (${rateScope}, ${card.ratesAsOf ?? label('date unavailable', 'дата неизвестна')})` : label('Conditional assumptions', 'Условные допущения')}</p>
-    <p>{data.shares} {russian ? ({ one: 'доля', few: 'доли', many: 'долей', other: 'долей' }[years.select(data.shares) as 'one' | 'few' | 'many' | 'other']) : data.shares === 1 ? 'share' : 'shares'} · {label('Upfront cost', 'Стоимость покупки')} {amount(data.primaryPurchaseCost)}</p>
+    <p>{data.shares} {russian ? ({ one: 'доля', few: 'доли', many: 'долей', other: 'долей' }[years.select(data.shares) as 'one' | 'few' | 'many' | 'other']) : data.shares === 1 ? 'share' : 'shares'} · {label('Cost if purchased', 'Стоимость при покупке')} {amount(data.primaryPurchaseCost)}</p>
+    <RentalInputsSummary data={data} russian={russian}/>
     <div className="chart-ranges" role="group" aria-label={label("Scenario horizon", "Горизонт прогноза")}>
       {data.cashFlow.filter(point => point.year > 0).map(({ year }) =>
         <button type="button" key={year} aria-pressed={year === horizon} onClick={() => setHorizon(year)}>
@@ -131,6 +133,11 @@ export function ScenarioCard({ card, russian = false }: { card: ChatForecast; ru
     </div>
     <ForecastChart key={`value-${horizon}`} russian={russian} title={label("Scenario value", "Стоимость по сценариям")} description={label("Conditional annual rates and saved valuation.", "Условные годовые ставки и сохранённая оценка.")}
       points={points} series={series.filter(item => item.id !== 'negative')}/>
+    {change != null && rentAtHorizon != null && <AllocationChart russian={russian}
+      title={label('Base scenario components', 'Состав базового сценария')}
+      description={label('Unrealized change and modeled cumulative rent after the fee, in USD.', 'Изменение стоимости и расчётная аренда после комиссии, в долларах США.')}
+      items={[{ label: label('Unrealized change', 'Изменение стоимости'), value: change },
+        { label: label('Conditional rental income', 'Условный арендный доход'), value: rentAtHorizon }]}/>}
     <details><summary>{label("Risk · stress scenario", "Риски · стресс-сценарий")}</summary>
       <ForecastChart key={`stress-${horizon}`} russian={russian} title={label("Stress scenario", "Стресс-сценарий")} description={label("Conditional downside. Value may fall.", "Условный сценарий снижения стоимости.")}
         points={points} series={series.filter(item => item.id === 'negative')}/>
@@ -139,7 +146,7 @@ export function ScenarioCard({ card, russian = false }: { card: ChatForecast; ru
       <ForecastChart key={`rent-${horizon}`} russian={russian} title={label("Rental income", "Арендный доход")} description={label("Complete months using the assumed start. Payouts are uncertain.", "Полные месяцы от предполагаемой даты начала. Выплаты не гарантированы.")}
         points={rental} series={[
           { label: label('Before club fee', 'До комиссии клуба'), color: '#087a4e', values: rental.map(point => point.beforeClubFee) },
-          { label: label('After assumed fee', 'После условной комиссии'), color: '#305f9f', dashed: true, values: rental.map(point => point.afterClubFee) },
+          { label: label('After modeled fee', 'После учтённой комиссии'), color: '#305f9f', dashed: true, values: rental.map(point => point.afterClubFee) },
         ]}/>
     </details>}
   </section>;

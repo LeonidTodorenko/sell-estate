@@ -41,7 +41,13 @@ public sealed record ForecastResponse(
     RentAssumptions? RentAssumptions, decimal? ConfiguredMonthlyPropertyRent,
     IReadOnlyList<ForecastPaymentStage> PaymentStages, IReadOnlyList<string> MissingInputs,
     IReadOnlyList<ForecastScenario> Scenarios, IReadOnlyList<ForecastCashPoint> CashFlow,
-    ForecastRentalProjection RentalProjection);
+    ForecastRentalProjection RentalProjection)
+{
+    public long? OwnedShares { get; init; }
+    public string? RentalStartSource { get; init; }
+    public decimal? CurrentRentalFeePercent { get; init; }
+    public string? RentalFeeSource { get; init; }
+}
 
 public sealed record ForecastRentalProjection(
     string Kind, bool MeetsPayoutStatusAndPlanRequirements, IReadOnlyList<string> MissingInputs,

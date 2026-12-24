@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using System.Net;
 using System.Text.Json;
 using System.Net.Http.Json;
@@ -59,7 +61,9 @@ public sealed class AssistantInvestmentIntelligenceTests
         var webForecast = (await web.Content.ReadFromJsonAsync<ForecastResponse>())!;
         var mobileForecast = result.GetProperty("forecast").Deserialize<ForecastResponse>(
             new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
-        Assert.Equal(JsonSerializer.Serialize(webForecast), JsonSerializer.Serialize(mobileForecast));
+        Assert.Equal(JsonSerializer.Serialize(webForecast.Scenarios), JsonSerializer.Serialize(mobileForecast.Scenarios));
+        Assert.Equal(9m, mobileForecast.CurrentRentalFeePercent);
+        Assert.Null(mobileForecast.RentAssumptions!.StartDate);
         host.Login(host.Demo, demo: true);
         var demo = await host.Client.PostAsJsonAsync($"/api/investment-planner/{host.PropertyId}", request);
         demo.EnsureSuccessStatusCode();
@@ -73,32 +77,70 @@ public sealed class AssistantInvestmentIntelligenceTests
     [Fact]
     public async Task ExtendedInvestmentForecastRecognizesMarinaRentalResidenceAndReturnsServerChart()
     {
-        using var host = new AssistantTestHost();
+        var config = new ConfigurationManager();
+        using var host = new AssistantTestHost(services => services.AddSingleton<IConfiguration>(config));
         Seed(host, "Marina Rental Residence");
         var property = host.PropertyId;
-        var approval = new ForecastRateApproval(new(-10, 2, 6), "Test committee assumptions", DateOnly.FromDateTime(DateTime.UtcNow));
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        host.WithDb(db =>
+        {
+            db.Investments.Single(i => i.UserId == host.Actor).Shares = 1;
+            var marina = db.Properties.Single(p => p.Id == property);
+            marina.RealPrice = 120000;
+            marina.Status = "rented";
+            db.Referrals.Add(new Referral { InviterUserId = host.Other, RefereeUserId = host.Actor,
+                RewardValidUntil = DateTime.UtcNow.AddDays(-1) });
+            db.SaveChanges();
+        });
+        var approval = new ForecastRateApproval(new(-10, 2, 6), "Test committee assumptions", today);
         host.Login(host.Admin, role: "admin");
         Assert.Equal(HttpStatusCode.NoContent, (await host.Client.PutAsJsonAsync($"/api/admin/forecast-rates?propertyId={property}", approval)).StatusCode);
         host.Login(host.Actor);
 
-        var answer = await Ask(host, "Show an extended investment projection for Marina Rental Residence");
+        var answer = await Ask(host, "Forecast for Marina Rental Residence, 1 share, 5 years");
+        var held = answer.Forecast!.Data;
+        Assert.True(answer.Forecast.Rental);
+        Assert.Equal(1L, held.OwnedShares);
+        Assert.Equal(1200m, held.Scenarios[1].Points[0].PositionValue);
+        Assert.Equal(7m, held.CurrentRentalFeePercent);
+        Assert.Equal("current", held.RentalFeeSource);
+        Assert.Equal("forecast-period-start", held.RentalStartSource);
+        Assert.Equal(today, held.RentAssumptions!.StartDate);
+        Assert.Equal(558m, held.RentalProjection.Points.Single(p => p.Year == 5).AfterClubFee);
+        Assert.Equal(JsonSerializer.Serialize(held), JsonSerializer.Serialize(await Plan(1, 5, true)));
 
-        Assert.Equal("investment-scenario", answer.Topic);
-        Assert.True(answer.Forecast is not null, $"{answer.Status}: {answer.Answer}");
-        Assert.Equal(property, answer.Forecast.Data.PropertyId);
-        Assert.Equal(2m, answer.Forecast.Data.Scenarios.Single(s => s.Id == "base").AnnualGrowthPercent);
-        Assert.False(answer.Forecast.Rental);
-        Assert.Null(answer.Forecast.Data.RentAssumptions);
-        Assert.Contains(answer.Forecast.Data.CashFlow, point => point.Year == 5);
-        Assert.Contains(answer.Forecast.Data.RentalProjection.MissingInputs, key => key == "rentStartDate");
+        var follow = await Ask(host, "А если 4 доли на 7 лет?", answer.ConversationId);
+        Assert.Contains("Условные ставки", follow.Answer);
+        var hypothetical = follow.Forecast!.Data;
+        Assert.Equal(4, hypothetical.Shares);
+        Assert.Equal(1L, hypothetical.OwnedShares);
+        Assert.Equal(7m, hypothetical.CurrentRentalFeePercent);
+        Assert.Equal(3124.8m, hypothetical.RentalProjection.Points.Single(p => p.Year == 7).AfterClubFee);
+        Assert.Equal(JsonSerializer.Serialize(hypothetical), JsonSerializer.Serialize(await Plan(4, 7, true)));
+        Assert.Equal(new[] { "negative", "base", "optimistic" }, hypothetical.Scenarios.Select(s => s.Id).ToArray());
 
-        var asOf = DateOnly.FromDateTime(DateTime.UtcNow);
-        var request = new ForecastRequest(1, approval.Rates, asOf, [1, 3, 5, 10], null);
-        var plannerResponse = await host.Client.PostAsJsonAsync($"/api/properties/{property}/investment-forecast", request);
-        plannerResponse.EnsureSuccessStatusCode();
-        var plannerData = await plannerResponse.Content.ReadFromJsonAsync<ForecastResponse>();
-        var propertyInsight = await host.Client.GetFromJsonAsync<AssistantAnswer>($"/api/assistant/property-insights/{property}");
-        Assert.Equal(JsonSerializer.Serialize(plannerData), JsonSerializer.Serialize(propertyInsight!.Forecast!.Data));
+        var unknown = await Plan(1, 5, false);
+        Assert.Null(unknown.RentAssumptions!.StartDate);
+        Assert.Null(unknown.RentalProjection.Points.Single(p => p.Year == 5).AfterClubFee);
+        var confirmed = today.AddMonths(1);
+        config[$"Forecast:ConfirmedRentalStarts:{property:D}"] = confirmed.ToString("yyyy-MM-dd");
+        var confirmedPlan = await Plan(1, 5, true);
+        Assert.Equal("confirmed", confirmedPlan.RentalStartSource);
+        Assert.Equal(confirmed, confirmedPlan.RentAssumptions!.StartDate);
+        var manual = await Plan(4, 7, true, new(today.AddMonths(2), 5, null));
+        Assert.Equal("manual", manual.RentalStartSource);
+        Assert.Equal("manual", manual.RentalFeeSource);
+        Assert.Equal(7m, manual.CurrentRentalFeePercent);
+        Assert.Equal(5m, manual.RentAssumptions!.FeePercent);
+
+        async Task<ForecastResponse> Plan(int shares, int horizon, bool assumePeriodStart, RentAssumptions? rent = null)
+        {
+            using var response = await host.Client.PostAsJsonAsync($"/api/investment-planner/{property}",
+                new { shares, horizon, assumePeriodStart, rent });
+            response.EnsureSuccessStatusCode();
+            return (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("forecast")
+                .Deserialize<ForecastResponse>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        }
     }
 
     [Fact]

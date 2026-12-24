@@ -72,7 +72,7 @@ try {
     await input.fill('Make it 4 shares and 7 years');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     const answer = log.locator('.assistant-turn').last();
-    await answer.getByText('4 shares · Upfront cost').waitFor();
+    await answer.getByText('4 shares · Cost if purchased').waitFor();
     assert.equal(replies[1].forecast.horizon, 7);
     assert.equal(asks[1].conversationId,replies[0].conversationId,'follow-up must stay in the same conversation');
     assert.equal(await answer.getByRole('button', { name: '7 years', exact: true }).getAttribute('aria-pressed'), 'true');

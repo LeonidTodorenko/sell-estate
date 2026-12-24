@@ -12,9 +12,10 @@ namespace RealEstateInvestment.Controllers;
 [Authorize]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 [Route("api/investment-planner")]
-public sealed class InvestmentPlannerController(AppDbContext db) : ControllerBase
+public sealed class InvestmentPlannerController(AppDbContext db, IConfiguration config) : ControllerBase
 {
-    public sealed record PlannerRequest(int Shares, int Horizon, RentAssumptions? Rent);
+    public sealed record PlannerRequest(int Shares, int Horizon, RentAssumptions? Rent,
+        GrowthScenarios? Growth = null, bool AssumePeriodStart = false);
     public sealed record Position(Guid PropertyId, string Name, decimal Amount);
 
     [HttpPost("{propertyId:guid}")]
@@ -23,6 +24,8 @@ public sealed class InvestmentPlannerController(AppDbContext db) : ControllerBas
     {
         if (await FinancialActor.ValidateAsync(User, db, ct) is { } denied) return denied;
         if (request.Shares < 1 || request.Horizon is < 1 or > 10) return BadRequest();
+        if (request.Growth is { } custom && (custom.Negative >= 0 ||
+            custom.Negative > custom.Base || custom.Base > custom.Optimistic)) return BadRequest();
         var property = await db.Properties.ExcludeTechnicalFixtures().AsNoTracking().Include(p => p.PaymentPlans)
             .SingleOrDefaultAsync(p => p.Id == propertyId && p.Status != "declined", ct);
         if (property is null) return NotFound();
@@ -39,11 +42,11 @@ public sealed class InvestmentPlannerController(AppDbContext db) : ControllerBas
         var names = await db.Properties.AsNoTracking().Where(p => ids.Contains(p.Id)).Select(p => new { p.Id, p.Title })
             .ToDictionaryAsync(p => p.Id, p => p.Title, ct);
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
-        var rate = await ForecastRateJournal.ReadAsync(db, propertyId, ct);
-        if (!ForecastRateJournal.IsCurrent(rate, today)) rate = await ForecastRateJournal.ReadAsync(db, null, ct);
-        var currentRate = ForecastRateJournal.IsCurrent(rate, today) ? rate : null;
-        var forecast = currentRate is null ? null : InvestmentForecast.Calculate(property,
-            new ForecastRequest(request.Shares, currentRate.Rates, today, new[] { 1, 3, 5, 10, request.Horizon }.Distinct().Order().ToArray(), request.Rent), today);
+        var approval = request.Growth is null ? (await ForecastDefaults.ReadRatesAsync(db, propertyId, today, ct)).Approval : null;
+        var growth = request.Growth ?? approval?.Rates;
+        var forecast = growth is null ? null : await ForecastDefaults.CalculateAsync(db, config, property,
+            new ForecastRequest(request.Shares, growth, today, new[] { 1, 3, 5, 10, request.Horizon }.Distinct().Order().ToArray(), request.Rent),
+            today, owner, demo, request.AssumePeriodStart, true, ct);
         decimal? cost = forecast?.PrimaryPurchaseCost ?? (property.Price > 0
             ? Math.Round(property.Price / property.TotalShares * request.Shares, 2) : null);
         var current = positions.Select(p => new Position(p.Key, names.GetValueOrDefault(p.Key) ?? p.Key.ToString(), p.Value)).ToArray();
@@ -58,6 +61,6 @@ public sealed class InvestmentPlannerController(AppDbContext db) : ControllerBas
             purchasableShares = canApply ? available : 0, hypotheticalOnly = !canApply, cost,
             additionalFunds = cost.HasValue ? Math.Max(0, cost.Value - balance) : (decimal?)null,
             remainingBalance = balance - cost, current, projected, concentration, projectedConcentration = after,
-            forecast, rateSource = currentRate?.Source, ratesAsOf = currentRate?.AsOf });
+            forecast, rateSource = approval?.Source, ratesAsOf = approval?.AsOf });
     }
 }

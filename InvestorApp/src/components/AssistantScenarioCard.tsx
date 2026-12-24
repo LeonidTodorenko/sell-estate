@@ -8,6 +8,9 @@ type Series = { id: string; annualGrowthPercent: number; points: Point[] };
 export type Scenario = {
   property: string; horizon: number; demo?: boolean; source?: string; ratesAsOf?: string;
   data: { schemaVersion: 1; currency: 'USD'; shares: number; asOf: string; primaryPurchaseCost: number | null; scenarios: Series[];
+    ownedShares?: number | null;
+    rentAssumptions?: { startDate: string | null; feePercent: number | null } | null;
+    rentalStartSource?: string | null; rentalFeeSource?: string | null; currentRentalFeePercent?: number | null;
     rentalProjection?: { points: { year: number; afterClubFee: number | null }[] } };
 };
 
@@ -47,6 +50,12 @@ export function AssistantScenarioCard({ card, russian = false }: { card: Scenari
   const rentTimeline = data.rentalProjection?.points;
   const rent = Array.isArray(rentTimeline) ? rentTimeline.find(p => p?.year === year)?.afterClubFee : undefined;
   const growth = point?.unrealizedChangeFromRecordedValue;
+  const startLabel = data.rentalStartSource === 'confirmed' ? label('Confirmed rental start', 'Подтверждённое начало аренды')
+    : data.rentalStartSource === 'forecast-period-start' ? label('Conditional rent from forecast start', 'Условная аренда с начала прогноза')
+    : label('Assumed rental start', 'Предполагаемое начало аренды');
+  const feeLabel = data.rentalFeeSource === 'current' ? label('Current rental fee', 'Текущая комиссия за аренду')
+    : data.rentalFeeSource === 'demo' ? label('Demo rental fee', 'Комиссия Demo за аренду')
+    : label('Scenario rental fee', 'Сценарная комиссия за аренду');
   return <View style={styles.card}>
     <Text style={styles.heading}>{card.property}{card.demo === true ? ' · Demo' : ''}</Text>
     <Text style={styles.label}>{label("Base estimate · Year", "Базовая оценка · Год")} {year} · {russian ? "Число долей:" : ""} {data.shares} {russian ? "" : data.shares === 1 ? "share" : "shares"}</Text>
@@ -54,7 +63,16 @@ export function AssistantScenarioCard({ card, russian = false }: { card: Scenari
     {point?.unrealizedChangeFromRecordedValue != null && <Text style={styles.label}>
       {money(point.unrealizedChangeFromRecordedValue, russian)}{point.changeFromRecordedValuePercent != null ? ` (${point.changeFromRecordedValuePercent}%)` : ''} {label("vs. saved valuation", "к сохранённой оценке")}
     </Text>}
-    <Text style={styles.label}>{label("Upfront cost", "Стоимость покупки")} {money(data.primaryPurchaseCost, russian)}</Text>
+    {data.ownedShares != null && <Text style={styles.label}>{label('Currently owned', 'В собственности')}: {data.ownedShares} · {
+      data.shares > data.ownedShares ? label('Hypothetical position', 'Гипотетическая позиция')
+        : label('Within current holdings', 'В пределах текущих долей')}</Text>}
+    {data.rentAssumptions && <Text style={styles.label}>
+      {data.rentAssumptions.startDate ? startLabel + ' · ' + data.rentAssumptions.startDate : label('Rental start unknown', 'Начало аренды неизвестно')} · {
+        data.rentAssumptions.feePercent == null ? label('Rental fee unavailable', 'Комиссия неизвестна') : feeLabel + ' · ' + data.rentAssumptions.feePercent + '%'}
+      {data.rentalFeeSource === 'manual' && data.currentRentalFeePercent != null &&
+        ' · ' + label('Current rental fee', 'Текущая комиссия за аренду') + ' · ' + data.currentRentalFeePercent + '%'}
+    </Text>}
+    <Text style={styles.label}>{label("Cost if purchased", "Стоимость при покупке")} {money(data.primaryPurchaseCost, russian)}</Text>
     <Text style={styles.label}>{label("Calculated", "Дата расчёта")} {data.asOf} · {typeof card.source === 'string' ? card.source : label('Conditional assumptions', 'Условные допущения')}{typeof card.ratesAsOf === 'string' ? ` · ${card.ratesAsOf}` : ''}</Text>
     <View style={styles.controls}>{base?.points.filter(p => p.year > 0).map(p =>
       <Pressable key={p.year} accessibilityRole="button" accessibilityLabel={`${russian ? "Год" : "Year"} ${p.year}`}
@@ -65,7 +83,7 @@ export function AssistantScenarioCard({ card, russian = false }: { card: Scenari
     <Chart key={`main-${year}`} year={year} russian={russian} series={data.scenarios.filter(s => s.id !== 'negative')}/>
     {typeof rent === 'number' && Number.isFinite(rent) && typeof growth === 'number' && <AssetAllocation
       key={`allocation-${year}`} russian={russian} title={label("Base scenario components", "Состав базового сценария")}
-      description={label("Conditional unrealized change and modeled cumulative rent after the assumed club fee, in USD.", "Условное изменение стоимости и расчётная аренда после комиссии, в долларах США.")}
+      description={label("Conditional unrealized change and modeled cumulative rent after the modeled club fee, in USD.", "Условное изменение стоимости и расчётная аренда после комиссии, в долларах США.")}
       items={[{ label: label('Unrealized change', 'Изменение стоимости'), value: growth }, { label: label('Conditional rental income', 'Условный арендный доход'), value: rent }]}/>}
     <Pressable accessibilityRole="button" accessibilityState={{ expanded: risk }} onPress={() => showRisk(!risk)} style={styles.button}>
       <Text style={styles.label}>{label("Risk · stress scenario", "Риски · стресс-сценарий")}</Text>
