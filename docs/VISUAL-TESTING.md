@@ -103,3 +103,9 @@ Path(r"C:\App\docs\reviews\W12\screenshots\android\01-planner.png").write_bytes(
 - Исключить пароли, токены, персональные сведения, административную информацию. При необходимости безопасно обрезать копию PNG и документировать это.
 - При недоступности основного инструмента проверить документированные альтернативы. Указать фактические команды, версию, SHA, источник данных и статус PASS/PARTIAL/BLOCKED.
 - После запуска Luna дополнить этот документ фактически проверенными командами, AVD, ABI, результатами и ограничениями.
+
+## Проверено в W12A
+
+Установлены Command-Line Tools и system-images;android-35;google_apis;x86_64. Новый android.exe --no-metrics sdk --sdk=<SDK> install "<package>" установил образ. Старый sdkmanager --install разделил идентификатор по точкам с запятой. Использован прямой вызов android.exe. AVD OwnersClub_QA_API35 хранится в C:\Users\Leonid\.android\ownersclub-avd.
+
+Из C:\App\tools\android-visual запустить Start-OwnersClubEmulator.ps1, сохранить PNG через Save-OwnersClubScreenshot.ps1 -Path <путь>, завершить Stop-OwnersClubEmulator.ps1. Проверены два холодных запуска с -no-snapshot, установка x86_64 InternalQA и шесть маршрутов. Stop исправлен для JSON дат PowerShell. Снимки и отчёт находятся в C:\App\docs\reviews\W12. Скрипты используют собственный serial emulator-5560 и проверку PID. Для сборки x86_64 использована команда Gradle выше.
