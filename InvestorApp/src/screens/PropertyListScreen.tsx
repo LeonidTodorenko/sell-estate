@@ -17,8 +17,6 @@ import {
 
 import Swiper from 'react-native-swiper';
 import api from '../api';
-import { PropertyAIInsights } from '../components/NativeInvestmentInsights';
-import InvestmentPlanner from '../components/InvestmentPlanner';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation/AppNavigator';
@@ -463,13 +461,21 @@ const presentationPdfName = item.presentationPdfName?.trim() || 'Object Presenta
   </Text>
 </View>
           {!isGuest && <>
+            <TouchableOpacity testID="planner-property" accessibilityRole="button" style={styles.infoCard}
+              onPress={() => navigation.navigate('InvestmentPlanner', { propertyId: item.id, name: item.title, totalShares: item.totalShares })}>
+              <Text style={styles.aboutTitle}>Investment Planner</Text>
+              <Text style={styles.aboutText}>Explore potential returns</Text>
+            </TouchableOpacity>
             <TouchableOpacity testID="compare-property" accessibilityRole="button" style={styles.infoCard}
               onPress={() => navigation.navigate('PropertyComparison', { first: item.id })}>
-              <Text style={styles.aboutTitle}>Compare with another property</Text>
+              <Text style={styles.aboutTitle}>Compare properties</Text>
+              <Text style={styles.aboutText}>Compare investment opportunities</Text>
             </TouchableOpacity>
-            <InvestmentPlanner key={`planner-${item.id}`} propertyId={item.id} name={item.title}/>
-            <PropertyAIInsights key={`insights-${item.id}`} id={item.id} onOpenAssistant={() =>
-              navigation.navigate('Assistant', { propertyId: item.id, question: `Show a forecast for ${item.title}` })}/>
+            <TouchableOpacity testID="insights-property" accessibilityRole="button" style={styles.infoCard}
+              onPress={() => navigation.navigate('Assistant', { propertyId: item.id, question: 'Show a forecast for ' + item.title })}>
+              <Text style={styles.aboutTitle}>AI Insights</Text>
+              <Text style={styles.aboutText}>Understand this investment</Text>
+            </TouchableOpacity>
           </>}
         </View>
       )}

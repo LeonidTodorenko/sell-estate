@@ -9,6 +9,7 @@ export type Property = {
   price: number;
   location: string;
   availableShares: number;
+  totalShares?: number;
   listingType: string;
   latitude: number;
   longitude: number;

@@ -1,5 +1,4 @@
 import React from 'react';
-import { Text } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthContext } from '../src/contexts/AuthContext';
@@ -12,9 +11,6 @@ jest.mock('../src/services/properties', () => ({
     { id: 'marina', title: 'Marina Rental Residence', location: 'Dubai', status: 'rented', availableShares: 0, canApply: false, listingType: 'sale' },
   ]),
 }));
-jest.mock('../src/components/InvestmentPlanner', () => ({ __esModule: true, default: ({propertyId}: any) => require('react').createElement(require('react-native').Text, null, 'Planner ', propertyId) }));
-jest.mock('../src/components/NativeInvestmentInsights', () => ({ PropertyAIInsights: ({id, onOpenAssistant}: any) =>
-  require('react').createElement(require('react-native').Text, {testID: 'insight', onPress: onOpenAssistant}, 'AI Insights ', id) }));
 jest.mock('react-native-swiper', () => 'Swiper');
 jest.mock('react-native-video', () => 'Video');
 jest.mock('react-native-vector-icons/Ionicons', () => 'Ionicons');
@@ -33,8 +29,10 @@ test.each([false, true])('expanded rented card exposes actions for authenticated
   await act(async () => { jest.advanceTimersByTime(50); });
   const find = (id: string) => tree.root.findAll(n => n.props.testID === id && typeof n.props.onPress === 'function')[0];
   await act(async () => { find('property-expand-marina').props.onPress(); });
-  expect(tree.root.findAllByType(Text).some(n => n.props.children?.includes?.('Planner '))).toBe(true);
-  await act(async () => { find('insight').props.onPress(); });
+  expect(find('planner-property')).toBeDefined();
+  await act(async () => { find('planner-property').props.onPress(); });
+  expect(mockNavigate).toHaveBeenCalledWith('InvestmentPlanner', {propertyId: 'marina', name: 'Marina Rental Residence', totalShares: undefined});
+  await act(async () => { find('insights-property').props.onPress(); });
   expect(mockNavigate).toHaveBeenCalledWith('Assistant', {propertyId: 'marina', question: 'Show a forecast for Marina Rental Residence'});
   const compare = find('compare-property');
   expect(compare).toBeDefined();

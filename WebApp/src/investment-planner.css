@@ -126,3 +126,45 @@
   .forecast-controls > label { max-width: 12rem; }
   .forecast-controls .chart-ranges button, .forecast-chart .chart-ranges button { padding-inline: 9px; }
 }
+
+.investment-planner {
+  gap: 14px;
+  padding: clamp(14px, 2.2vw, 28px);
+  background: #f5f9f7;
+}
+.planner-heading { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
+.planner-heading h2 { margin: 0 0 4px; font-size: clamp(1.45rem, 2.5vw, 2rem); }
+.planner-heading p, .planner-note { margin: 0; color: #476256; }
+.planner-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 14px 26px; }
+.planner-controls > div > label, .planner-field { display: block; font-size: .9rem; font-weight: 650; }
+.planner-stepper, .planner-period { display: flex; align-items: center; gap: 6px; margin-top: 5px; }
+.planner-stepper input { width: 66px; min-width: 0; text-align: center; }
+.planner-stepper button { min-width: 40px; }
+.planner-period { flex-wrap: wrap; }
+.planner-period select { width: 96px; min-height: 40px; }
+.planner-period .chart-ranges { margin: 0; }
+.planner-note { font-size: .9rem; }
+.planner-disclosure { border-top: 1px solid #cbded3; padding-top: 10px; }
+.planner-disclosure summary { cursor: pointer; font-weight: 700; padding: 5px 0; }
+.planner-disclosure p { margin: 8px 0; }
+.planner-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 10px 18px; }
+.planner-facts dt { color: #496358; font-size: .85rem; }
+.planner-facts dd { margin: 2px 0; font-weight: 650; }
+.planner-field input { display: block; margin-top: 5px; }
+.planner-field small { display: block; color: #496358; font-weight: 400; margin-top: 3px; }
+.investment-planner .planner-checkbox { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 8px; margin: 12px 0; }
+.planner-checkbox input { width: auto; }
+.forecast-totals { gap: 8px; }
+.forecast-totals > div { padding: 12px 15px; }
+.forecast-totals dd { font-size: clamp(1.2rem, 2.3vw, 1.8rem); }
+.forecast-chart { margin-top: 0; padding: clamp(12px, 1.7vw, 22px); }
+.forecast-plot { min-width: 0; }
+@media (max-width: 630px) {
+  .planner-controls { gap: 12px; }
+  .planner-period { gap: 5px; }
+  .planner-period .chart-ranges { gap: 4px; }
+  .planner-period .chart-ranges button { padding-inline: 7px; }
+  .forecast-totals { grid-template-columns: 1fr; }
+  .forecast-totals > div { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .forecast-totals dd { text-align: right; }
+}

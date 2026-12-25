@@ -8,10 +8,14 @@ type Series = { id: string; annualGrowthPercent: number; points: Point[] };
 export type Scenario = {
   property: string; horizon: number; demo?: boolean; source?: string; ratesAsOf?: string;
   data: { schemaVersion: 1; currency: 'USD'; shares: number; asOf: string; primaryPurchaseCost: number | null; scenarios: Series[];
+    recordedPropertyPrice?: number | null;
+    offerPricePerShare?: number | null;
+    configuredMonthlyPropertyRent?: number | null;
     ownedShares?: number | null;
     rentAssumptions?: { startDate: string | null; feePercent: number | null } | null;
     rentalStartSource?: string | null; rentalFeeSource?: string | null; currentRentalFeePercent?: number | null;
-    rentalProjection?: { points: { year: number; afterClubFee: number | null }[] } };
+    cashFlow?: { year: number; scheduledStageOutflow: number | null; netCashAfterScheduledStages: number | null }[];
+    rentalProjection?: { points: { year: number; beforeClubFee?: number | null; afterClubFee: number | null }[] } };
 };
 
 export function readScenario(value: unknown): Scenario | undefined {
@@ -80,7 +84,7 @@ export function AssistantScenarioCard({ card, russian = false }: { card: Scenari
         style={[styles.button, p.year === year && styles.selected]}>
         <Text style={styles.label}>{p.year} {label("yr", "г.")}</Text>
       </Pressable>)}</View>
-    <Chart key={`main-${year}`} year={year} russian={russian} series={data.scenarios.filter(s => s.id !== 'negative')}/>
+    <ScenarioPlot key={`main-${year}`} year={year} russian={russian} series={data.scenarios.filter(s => s.id !== 'negative')}/>
     {typeof rent === 'number' && Number.isFinite(rent) && typeof growth === 'number' && <AssetAllocation
       key={`allocation-${year}`} russian={russian} title={label("Base scenario components", "Состав базового сценария")}
       description={label("Conditional unrealized change and modeled cumulative rent after the modeled club fee, in USD.", "Условное изменение стоимости и расчётная аренда после комиссии, в долларах США.")}
@@ -88,11 +92,11 @@ export function AssistantScenarioCard({ card, russian = false }: { card: Scenari
     <Pressable accessibilityRole="button" accessibilityState={{ expanded: risk }} onPress={() => showRisk(!risk)} style={styles.button}>
       <Text style={styles.label}>{label("Risk · stress scenario", "Риски · стресс-сценарий")}</Text>
     </Pressable>
-    {risk && <Chart key={`risk-${year}`} year={year} russian={russian} series={data.scenarios.filter(s => s.id === 'negative')}/>}
+    {risk && <ScenarioPlot key={`risk-${year}`} year={year} russian={russian} series={data.scenarios.filter(s => s.id === 'negative')}/>}
   </View>;
 }
 
-function Chart({ year, series, russian }: { year: number; series: Series[]; russian: boolean }) {
+export function ScenarioPlot({ year, series, russian = false, labels }: { year: number; series: Series[]; russian?: boolean; labels?: Record<string, string> }) {
   const [selectedYear, setSelectedYear] = useState(year);
   const selection = Math.min(selectedYear, year);
   const values = series.flatMap(s => s.points.filter(p => p.year <= year && p.positionValue !== null).map(p => p.positionValue!));
@@ -132,7 +136,7 @@ function Chart({ year, series, russian }: { year: number; series: Series[]; russ
       {series[0].points.find(p => p.year === selection)?.date ?? (selection ? `${russian ? "Год" : "Year"} ${selection}` : russian ? 'Начало' : 'Start')}
     </Text>}
     {series.map(s => <Text key={s.id} style={[styles.label, { color: colors[s.id] }]}>
-      {(russian ? russianNames : names)[s.id]} ({s.annualGrowthPercent}%/{russian ? "год" : "yr"}) · {money(s.points.find(p => p.year === selection)?.positionValue, russian)}
+      {labels?.[s.id] ?? (russian ? russianNames : names)[s.id]} {!labels && `(${s.annualGrowthPercent}%/${russian ? "год" : "yr"})`} · {money(s.points.find(p => p.year === selection)?.positionValue, russian)}
     </Text>)}
   </View>;
 }
